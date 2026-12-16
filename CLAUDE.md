@@ -37,6 +37,6 @@ License: MIT. Public repo: https://github.com/SlopSync-Labs/obd2_kit
 - Same day: added `CLAUDE.md` and committed `example/pubspec.lock`, pushed to `main`.
 - Branch `feature/raw-command-api` (not pushed, not merged, no tag yet):
   `sendRaw` with a per-command timeout (`ObdTimeout`), `openSession`, a
-  late-reply fix on timeout, and the adapter scan filter moved in from tech3
-  (`lib/src/obd_adapter_filter.dart`). Needs Jason's OK to push, merge to
+  late-reply fix on timeout, and an adapter scan filter by name or OBD
+  service (`lib/src/obd_adapter_filter.dart`). Needs Jason's OK to push, merge to
   `main`, and tag `v0.2.0`. Not yet hardware-tested.
