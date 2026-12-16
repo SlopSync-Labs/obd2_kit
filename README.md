@@ -74,6 +74,24 @@ await client.disconnect();
 client.dispose();
 ```
 
+## Raw commands and session control
+
+For callers that run their own parsing (or proxy commands from another
+layer), the client exposes the raw ELM327 exchange:
+
+```dart
+// Run the ELM327 init now, so a failure shows at connect time.
+await client.connect(device);
+await client.openSession();
+
+// One raw command line, with a per-command limit. Throws ObdTimeout if the
+// adapter does not answer in time.
+final reply = await client.sendRaw('ATRV', timeout: const Duration(seconds: 3));
+```
+
+`scan()` lists only OBD-looking adapters by default (name, or an advertised
+OBD serial service). Pass `onlyObd: false` to list every device.
+
 ## Example app
 
 `example/` is a small Android tester app — a list of every supported

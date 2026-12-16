@@ -3,10 +3,24 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart' as fbp;
 
+import 'obd_adapter_filter.dart';
 import 'obd_device.dart';
 import 'obd_pid.dart';
 
 enum ObdConnectionState { disconnected, connecting, connected, error }
+
+/// The adapter did not answer a command within its time limit.
+class ObdTimeout implements Exception {
+  const ObdTimeout(this.command, this.limit);
+
+  /// The command line that got no answer, for example `0902`.
+  final String command;
+  final Duration limit;
+
+  @override
+  String toString() =>
+      'ObdTimeout: no reply to $command within ${limit.inMilliseconds} ms';
+}
 
 /// Thin wrapper over flutter_blue_plus so callers deal only in [ObdDevice].
 class Obd2Client {
@@ -21,7 +35,7 @@ class Obd2Client {
   // one after another from the tester app). Instead it's established once
   // per connection and reused until [disconnect] tears it down.
   fbp.BluetoothDevice? _sessionDevice;
-  Future<String> Function(String cmd)? _sendCommand;
+  Future<String> Function(String cmd, {Duration? timeout})? _sendCommand;
   StreamSubscription<List<int>>? _notifySub;
   StreamController<String>? _responseController;
   Duration _commandTimeout = const Duration(seconds: 15);
@@ -38,7 +52,15 @@ class Obd2Client {
   Stream<ObdConnectionState> get connectionState =>
       _connectionStateController.stream;
 
-  Stream<ObdDevice> scan({Duration timeout = const Duration(seconds: 10)}) {
+  /// Scans for BLE devices. With [onlyObd] (the default), only devices that
+  /// look like ELM327-style OBD-II adapters are listed: by advertised name
+  /// (see [looksLikeObdAdapter]) or by an advertised OBD serial service.
+  /// Pass `onlyObd: false` to list every device, for adapters the filter
+  /// does not recognise. Unnamed devices are listed by their address.
+  Stream<ObdDevice> scan({
+    Duration timeout = const Duration(seconds: 10),
+    bool onlyObd = true,
+  }) {
     final controller = StreamController<ObdDevice>.broadcast();
     final seenIds = <String>{};
     Timer? timeoutTimer;
@@ -46,12 +68,20 @@ class Obd2Client {
     controller.onListen = () async {
       _scanSub = fbp.FlutterBluePlus.scanResults.listen((results) {
         for (final result in results) {
-          final name = result.device.platformName;
-          if (name.isEmpty) continue;
+          final name = result.device.platformName.isNotEmpty
+              ? result.device.platformName
+              : result.advertisementData.advName;
+          final services =
+              result.advertisementData.serviceUuids.map((g) => g.str).toList();
+          if (onlyObd && !looksLikeObdAdapter(name, serviceUuids: services)) {
+            continue;
+          }
           if (seenIds.add(result.device.remoteId.str)) {
             controller.add(ObdDevice(
               id: result.device.remoteId.str,
-              platformName: name,
+              platformName: name.isNotEmpty
+                  ? name
+                  : 'Unnamed device (${result.device.remoteId.str})',
             ));
           }
         }
@@ -135,6 +165,44 @@ class Obd2Client {
     return fbp.BluetoothDevice.fromId(deviceId)
         .connectionState
         .map((state) => state == fbp.BluetoothConnectionState.connected);
+  }
+
+  /// Runs the ELM327 init now, instead of on the first read. Call it right
+  /// after [connect] so a failed init shows up at connect time, not on the
+  /// first request. Does nothing if the session is already open.
+  Future<void> openSession({
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+  }) {
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: (_) async {},
+    );
+  }
+
+  /// Sends one raw ELM327 command line (for example `010C` or `ATRV`) and
+  /// returns the adapter's reply text up to the `>` prompt, without parsing.
+  ///
+  /// [timeout] is per command. The session's init uses a longer limit, so a
+  /// slow first command does not fail the connection. Throws [ObdTimeout] if
+  /// the adapter does not answer in time.
+  Future<String> sendRaw(
+    String cmd, {
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 3),
+  }) {
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: const Duration(seconds: 15),
+      action: (send) async {
+        try {
+          return await send(cmd, timeout: timeout);
+        } on TimeoutException {
+          throw ObdTimeout(cmd, timeout);
+        }
+      },
+    );
   }
 
   /// Reads the vehicle's VIN over the connected OBD-II adapter using the
@@ -307,7 +375,7 @@ class Obd2Client {
   }
 
   Future<Set<int>> _readSupportedPids(
-      Future<String> Function(String cmd) sendCommand) async {
+      Future<String> Function(String cmd, {Duration? timeout}) sendCommand) async {
     final supported = <int>{};
     var basePid = 0x00;
     while (true) {
@@ -335,7 +403,9 @@ class Obd2Client {
   Future<T> _withElmSession<T>({
     required String? deviceId,
     required Duration timeout,
-    required Future<T> Function(Future<String> Function(String cmd) sendCommand) action,
+    required Future<T> Function(
+      Future<String> Function(String cmd, {Duration? timeout}) sendCommand,
+    ) action,
   }) async {
     final bleDevice = _device ??
         (deviceId != null ? fbp.BluetoothDevice.fromId(deviceId) : null);
@@ -402,22 +472,29 @@ class Obd2Client {
       }
     });
 
-    Future<String> sendCommandUnlocked(String cmd) async {
-      final responseFuture = responseController.stream.first.timeout(_commandTimeout);
+    Future<String> sendCommandUnlocked(String cmd, Duration limit) async {
+      final responseFuture = responseController.stream.first.timeout(limit);
       await writeChar!.write(
         '$cmd\r'.codeUnits,
         withoutResponse: writeWithoutResponse,
       );
-      return responseFuture;
+      try {
+        return await responseFuture;
+      } on TimeoutException {
+        // Drop any late reply to this command, so it cannot be taken as the
+        // answer to the next one.
+        buffer.clear();
+        rethrow;
+      }
     }
 
-    Future<String> sendCommand(String cmd) {
+    Future<String> sendCommand(String cmd, {Duration? timeout}) {
       final previous = _lock;
       final completer = Completer<void>();
       _lock = completer.future;
       return previous.then((_) async {
         try {
-          return await sendCommandUnlocked(cmd);
+          return await sendCommandUnlocked(cmd, timeout ?? _commandTimeout);
         } finally {
           completer.complete();
         }

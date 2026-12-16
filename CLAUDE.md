@@ -30,8 +30,13 @@ License: MIT. Public repo: https://github.com/SlopSync-Labs/obd2_kit
 - Known: Flutter warns Gradle 9.3.1 will soon be unsupported and recommends 9.5.0 or newer. Not yet upgraded.
 - Known: `flutter analyze` reports 2 info-level deprecation notes for `package:flutter/material.dart` in `example/lib/`.
 - `example/pubspec.lock` is committed (app, so pinned versions are kept). The root `pubspec.lock` stays ignored (package).
-- Tests: 24 passing.
+- Tests: 28 passing.
 
 ## Running log
 - 2026-12-15: Initial commit (`obd2_kit` library and example app) pushed to `SlopSync-Labs/obd2_kit`. Gradle and AGP bumped to meet Flutter minimums. Added `/build/` ignore to `example/android/.gitignore`. Branch renamed `master` → `main`.
 - Same day: added `CLAUDE.md` and committed `example/pubspec.lock`, pushed to `main`.
+- Branch `feature/raw-command-api` (not pushed, not merged, no tag yet):
+  `sendRaw` with a per-command timeout (`ObdTimeout`), `openSession`, a
+  late-reply fix on timeout, and the adapter scan filter moved in from tech3
+  (`lib/src/obd_adapter_filter.dart`). Needs Jason's OK to push, merge to
+  `main`, and tag `v0.2.0`. Not yet hardware-tested.
