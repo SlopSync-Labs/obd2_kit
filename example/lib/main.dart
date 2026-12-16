@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:obd2_kit/obd2_kit.dart';
@@ -21,6 +22,7 @@ class Obd2KitTesterApp extends StatefulWidget {
 class _Obd2KitTesterAppState extends State<Obd2KitTesterApp> {
   ThemeMode _themeMode = ThemeMode.system;
   Duration _pollInterval = AppSettings.defaultPollInterval;
+  bool _showRaw = false;
 
   @override
   void initState() {
@@ -31,11 +33,18 @@ class _Obd2KitTesterAppState extends State<Obd2KitTesterApp> {
   Future<void> _loadSettings() async {
     final themeMode = await AppSettings.loadThemeMode();
     final pollInterval = await AppSettings.loadPollInterval();
+    final showRaw = await AppSettings.loadShowRaw();
     if (!mounted) return;
     setState(() {
       _themeMode = themeMode;
       _pollInterval = pollInterval;
+      _showRaw = showRaw;
     });
+  }
+
+  void _onShowRawChanged(bool show) {
+    setState(() => _showRaw = show);
+    AppSettings.saveShowRaw(show);
   }
 
   void _onThemeModeChanged(ThemeMode mode) {
@@ -64,6 +73,8 @@ class _Obd2KitTesterAppState extends State<Obd2KitTesterApp> {
         onThemeModeChanged: _onThemeModeChanged,
         pollInterval: _pollInterval,
         onPollIntervalChanged: _onPollIntervalChanged,
+        showRaw: _showRaw,
+        onShowRawChanged: _onShowRawChanged,
       ),
     );
   }
@@ -92,6 +103,10 @@ class _Operation {
   String? result;
   bool running = false;
   StreamSubscription<ObdReading?>? watchSub;
+
+  /// Every adapter command and raw reply captured during the last run of this
+  /// operation, including on failure. Null until the operation has run.
+  List<ObdExchange>? exchanges;
 }
 
 class TesterHomePage extends StatefulWidget {
@@ -101,12 +116,16 @@ class TesterHomePage extends StatefulWidget {
     required this.onThemeModeChanged,
     required this.pollInterval,
     required this.onPollIntervalChanged,
+    required this.showRaw,
+    required this.onShowRawChanged,
   });
 
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final Duration pollInterval;
   final ValueChanged<Duration> onPollIntervalChanged;
+  final bool showRaw;
+  final ValueChanged<bool> onShowRawChanged;
 
   @override
   State<TesterHomePage> createState() => _TesterHomePageState();
@@ -314,6 +333,19 @@ class _TesterHomePageState extends State<TesterHomePage> {
     setState(() {
       op.running = true;
       op.result = null;
+      op.exchanges = null;
+    });
+    // Capture the exchanges this run produces from the library's own stream,
+    // so the raw view is the reply the decoded result came from, not a second
+    // command sent just to display it.
+    final exchanges = <ObdExchange>[];
+    final sub = _client.exchanges.listen((e) {
+      exchanges.add(e);
+      // Debug aid: JSON-encoding shows hidden \r, \n and spaces in the log.
+      debugPrint(
+        'OBD ${jsonEncode(e.command)} -> ${jsonEncode(e.response)}'
+        '${e.timedOut ? ' (timed out)' : ''}',
+      );
     });
     try {
       final result = await op.run(_client);
@@ -321,8 +353,23 @@ class _TesterHomePageState extends State<TesterHomePage> {
     } catch (e) {
       setState(() => op.result = 'Error: $e');
     } finally {
-      setState(() => op.running = false);
+      await sub.cancel();
+      setState(() {
+        op.exchanges = exchanges;
+        op.running = false;
+      });
     }
+  }
+
+  /// Formats captured exchanges as the adapter sent them: each command, then
+  /// the raw text received for it (including the `>` prompt and any error
+  /// text such as `NO DATA`).
+  String _formatExchanges(List<ObdExchange> exchanges) {
+    return exchanges.map((e) {
+      final header = e.timedOut ? '> ${e.command}  (timed out)' : '> ${e.command}';
+      final reply = e.response.trim().isEmpty ? '(no reply text)' : e.response.trim();
+      return '$header\n$reply';
+    }).join('\n\n');
   }
 
   @override
@@ -342,6 +389,8 @@ class _TesterHomePageState extends State<TesterHomePage> {
                 onThemeModeChanged: widget.onThemeModeChanged,
                 pollInterval: widget.pollInterval,
                 onPollIntervalChanged: widget.onPollIntervalChanged,
+                showRaw: widget.showRaw,
+                onShowRawChanged: widget.onShowRawChanged,
               ),
             ),
           ),
@@ -468,6 +517,15 @@ class _TesterHomePageState extends State<TesterHomePage> {
             if (op.result != null) ...[
               const SizedBox(height: 8),
               SelectableText(op.result!),
+            ],
+            if (widget.showRaw && op.exchanges != null && op.exchanges!.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text('Raw adapter response', style: Theme.of(context).textTheme.labelSmall),
+              const SizedBox(height: 4),
+              SelectableText(
+                _formatExchanges(op.exchanges!),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              ),
             ],
           ],
         ),

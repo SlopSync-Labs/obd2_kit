@@ -34,6 +34,60 @@ void main() {
       expect(client.parseVinResponse(raw), '1FMCU04G3BU937037');
     });
 
+    test('parses a reply where every frame repeats the 49 02 header', () {
+      // Captured from a real adapter (Read VIN on a Pixel, debug log). Each
+      // line starts with 49 02 <frame no.>; only the first carries the padding
+      // bytes 00 00 00 before the first VIN character.
+      const raw = 'SEARCHING...\r'
+          '49 02 01 00 00 00 59 \r'
+          '49 02 02 53 33 45 44 \r'
+          '49 02 03 35 35 45 33 \r'
+          '49 02 04 30 30 30 30 \r'
+          '49 02 05 30 30 30 30 \r\r>';
+      expect(client.parseVinResponse(raw), 'YS3ED55E300000000');
+    });
+
+    test('parses a headers-on (ATH1) ISO-TP reply', () {
+      // Same VIN as the captured headers-off reply, framed as ISO-TP.
+      const raw = '7E8 10 17 49 02 01 00 00 00\r'
+          '7E8 21 59 53 33 45 44 35 35\r'
+          '7E8 22 45 33 30 30 30 30 30\r'
+          '7E8 23 30 30 30\r\r>';
+      expect(client.parseVinResponse(raw), 'YS3ED55E300000000');
+    });
+
+    test('parses a headers-on KWP (48 6B 11) reply captured from a car', () {
+      // Captured from a real vehicle with ATH1 on. This car uses ISO 9141/KWP
+      // framing (48 6B <addr> header, checksum last), not CAN, so there are
+      // no ISO-TP PCI bytes.
+      const raw = 'SEARCHING...\r'
+          '48 6B 11 49 02 01 00 00 00 59 69 \r'
+          '48 6B 11 49 02 02 53 33 45 44 20 \r'
+          '48 6B 11 49 02 03 35 35 45 33 F4 \r'
+          '48 6B 11 49 02 04 30 30 30 30 D3 \r'
+          '48 6B 11 49 02 05 30 30 30 30 D4 \r\r>';
+      expect(client.parseVinResponse(raw), 'YS3ED55E300000000');
+    });
+
+    test('returns null for a headers-on reply missing a frame', () {
+      const raw = '7E8 10 17 49 02 01 00 00 00\r'
+          '7E8 22 45 33 30 30 30 30 30\r'
+          '7E8 23 30 30 30\r\r>';
+      expect(client.parseVinResponse(raw), isNull);
+    });
+
+    test('returns null when two modules report different VINs', () {
+      const raw = '7E8 10 17 49 02 01 00 00 00\r'
+          '7E8 21 59 53 33 45 44 35 35\r'
+          '7E8 22 45 33 30 30 30 30 30\r'
+          '7E8 23 30 30 30\r'
+          '7E9 10 17 49 02 01 00 00 00\r'
+          '7E9 21 59 53 33 45 44 35 35\r'
+          '7E9 22 45 33 30 30 30 30 30\r'
+          '7E9 23 30 30 31\r\r>';
+      expect(client.parseVinResponse(raw), isNull);
+    });
+
     test('returns null when no VIN header is present', () {
       const raw = 'NO DATA\r\r>';
       expect(client.parseVinResponse(raw), isNull);

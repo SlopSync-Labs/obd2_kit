@@ -5,6 +5,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart' as fbp;
 
 import 'obd_adapter_filter.dart';
 import 'obd_device.dart';
+import 'obd_isotp.dart';
 import 'obd_pid.dart';
 
 enum ObdConnectionState { disconnected, connecting, connected, error }
@@ -20,6 +21,28 @@ class ObdTimeout implements Exception {
   @override
   String toString() =>
       'ObdTimeout: no reply to $command within ${limit.inMilliseconds} ms';
+}
+
+/// One command sent to the adapter and the raw text that came back for it.
+///
+/// Emitted on [Obd2Client.exchanges] for every command, including the AT
+/// init commands. Useful for showing exactly what the adapter said.
+class ObdExchange {
+  const ObdExchange(this.command, this.response, {this.timedOut = false});
+
+  /// The command line sent, for example `010C`.
+  final String command;
+
+  /// The raw text received up to the ELM327 `>` prompt, unmodified. On a
+  /// timeout this is whatever partial text arrived before the timer expired
+  /// (possibly empty).
+  final String response;
+
+  /// True if no prompt arrived in time and [response] is partial.
+  final bool timedOut;
+
+  @override
+  String toString() => 'ObdExchange($command, timedOut: $timedOut): $response';
 }
 
 /// Thin wrapper over flutter_blue_plus so callers deal only in [ObdDevice].
@@ -51,6 +74,13 @@ class Obd2Client {
       StreamController<ObdConnectionState>.broadcast();
   Stream<ObdConnectionState> get connectionState =>
       _connectionStateController.stream;
+
+  final _exchangeController = StreamController<ObdExchange>.broadcast();
+
+  /// Every command sent to the adapter and its raw reply, in order. Events are
+  /// emitted as commands complete, so a listener can collect the exchanges
+  /// made by one operation. Nothing is sent or re-run to produce these.
+  Stream<ObdExchange> get exchanges => _exchangeController.stream;
 
   /// Scans for BLE devices. With [onlyObd] (the default), only devices that
   /// look like ELM327-style OBD-II adapters are listed: by advertised name
@@ -216,10 +246,56 @@ class Obd2Client {
       deviceId: deviceId,
       timeout: timeout,
       action: (sendCommand) async {
-        final response = await sendCommand('0902');
-        return parseVinResponse(response);
+        // Headers on, so each module's frames carry its CAN ID and ISO-TP
+        // framing, which parseVinResponse reassembles. Restore headers off
+        // afterwards: ATWS only runs once per connection, so the setting
+        // would otherwise persist for the rest of the session.
+        await sendCommand('ATH1');
+        try {
+          var response = await sendCommand('0902');
+          // Seen on hardware: the first request after init often returns
+          // UNABLE TO CONNECT while the adapter searches for the protocol
+          // (ATSP0). A retry succeeds, so try once more before giving up.
+          if (response.contains('UNABLE TO CONNECT')) {
+            response = await sendCommand('0902');
+          }
+          return parseVinResponse(response);
+        } finally {
+          try {
+            await sendCommand('ATH0');
+          } catch (_) {
+            // Best effort: a failed restore must not hide the VIN result.
+          }
+        }
       },
     );
+  }
+
+  /// True if any line looks like an ELM327 frame with headers on: a 3-digit
+  /// CAN ID followed by a valid ISO-TP PCI byte (high nibble 0-3). The PCI
+  /// check keeps a headers-off reply such as `014 49 02 01 ...` out of this path.
+  bool _hasCanHeaders(String raw) {
+    final canId = RegExp(r'^[0-9A-Fa-f]{3}$');
+    final pci = RegExp(r'^[0-3][0-9A-Fa-f]$');
+    return raw.split(RegExp(r'[\r\n]')).any((line) {
+      final tokens = line.trim().split(RegExp(r'\s+'));
+      return tokens.length >= 3 &&
+          canId.hasMatch(tokens[0]) &&
+          pci.hasMatch(tokens[1]);
+    });
+  }
+
+  /// Extracts a VIN from a Mode 09 PID 02 payload (`49 02 <item>` then the
+  /// ASCII characters, possibly padded with 00). Returns null if the payload
+  /// isn't a VIN response or has fewer than 17 printable characters.
+  String? _vinFromPayload(List<int> payload) {
+    if (payload.length < 3 || payload[0] != 0x49 || payload[1] != 0x02) {
+      return null;
+    }
+    final vin = String.fromCharCodes(
+      payload.sublist(3).where((b) => b >= 0x20 && b <= 0x7e),
+    );
+    return vin.length >= 17 ? vin.substring(vin.length - 17) : null;
   }
 
   /// Reads the vehicle's odometer mileage (in kilometers) over the connected
@@ -479,10 +555,16 @@ class Obd2Client {
         withoutResponse: writeWithoutResponse,
       );
       try {
-        return await responseFuture;
+        final response = await responseFuture;
+        _exchangeController.add(ObdExchange(cmd, response));
+        return response;
       } on TimeoutException {
-        // Drop any late reply to this command, so it cannot be taken as the
-        // answer to the next one.
+        // Report whatever partial text arrived before dropping it, then drop
+        // any late reply to this command, so it cannot be taken as the answer
+        // to the next one.
+        _exchangeController.add(
+          ObdExchange(cmd, buffer.toString(), timedOut: true),
+        );
         buffer.clear();
         rethrow;
       }
@@ -520,12 +602,45 @@ class Obd2Client {
   /// then converts the remaining hex byte pairs to ASCII.
   @visibleForTesting
   String? parseVinResponse(String raw) {
-    final hexBytes = _parseHexBytes(raw);
-    // Drop ISO-TP line-count bytes and the 49 02 01 response header,
-    // keeping only the ASCII VIN payload bytes.
-    final headerIndex = findVinHeader(hexBytes);
-    if (headerIndex == -1) return null;
-    final vinBytes = hexBytes.sublist(headerIndex + 3);
+    if (_hasCanHeaders(raw)) {
+      // Headers on (ATH1): reassemble each module's ISO-TP message. Modules
+      // that report different VINs are ambiguous, so return null rather than
+      // guess which one is right.
+      final vins = <String>{};
+      for (final message in reassembleIsoTp(raw)) {
+        final vin = _vinFromPayload(message.payload);
+        if (vin != null) vins.add(vin);
+      }
+      return vins.length == 1 ? vins.single : null;
+    }
+
+    // Headers off (ATH0): a multi-line reply repeats the 49 02 <frame no.> header on every line,
+    // so strip it from each line rather than only the first. Lines without
+    // the header are treated as continuation data.
+    final vinBytes = <int>[];
+    var sawHeader = false;
+    for (final line in raw.split(RegExp(r'[\r\n]'))) {
+      var lineBytes = _parseHexBytes(line);
+      // KWP (ISO 9141 / ISO 14230) frames with headers on: 48 6B <addr>, then
+      // the data, then a checksum byte. Strip the header and checksum.
+      if (lineBytes.length >= 4 &&
+          lineBytes[0] == 0x48 &&
+          lineBytes[1] == 0x6B) {
+        lineBytes = lineBytes.sublist(3, lineBytes.length - 1);
+      }
+      // Frame numbers run 01, 02, 03... so match any 49 02 <n> at line start.
+      final hasHeader = lineBytes.length >= 3 &&
+          lineBytes[0] == 0x49 &&
+          lineBytes[1] == 0x02;
+      if (hasHeader) {
+        sawHeader = true;
+        vinBytes.addAll(lineBytes.sublist(3));
+      } else {
+        vinBytes.addAll(lineBytes);
+      }
+    }
+    if (!sawHeader) return null;
+    // Padding bytes (00) and any stray control bytes are not printable ASCII.
     final vin = String.fromCharCodes(
       vinBytes.where((b) => b >= 0x20 && b <= 0x7e),
     );
@@ -641,5 +756,6 @@ class Obd2Client {
 
   void dispose() {
     _connectionStateController.close();
+    _exchangeController.close();
   }
 }
