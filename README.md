@@ -89,6 +89,16 @@ await client.openSession();
 final reply = await client.sendRaw('ATRV', timeout: const Duration(seconds: 3));
 ```
 
+`sendRaw` returns the adapter's text exactly as received. It is never
+reformatted.
+
+`readVin()` does not depend on how the caller configured the adapter. For its
+own read it sets headers on (`ATH1`) and spaces on (`ATS1`), then restores the
+headers and spaces that `sendRaw` last set. The adapter ends up as the caller
+left it. `readVin()` returns the 17-character VIN, or `null` if the reply cannot
+be parsed or is ambiguous (for example, several modules report different
+VINs). The raw adapter text is on the `exchanges` stream.
+
 `scan()` lists only OBD-looking adapters by default (name, or an advertised
 OBD serial service). Pass `onlyObd: false` to list every device.
 
@@ -96,4 +106,6 @@ OBD serial service). Pass `onlyObd: false` to list every device.
 
 `example/` is a small Android tester app — a list of every supported
 function with a button to run it and see its result, useful for verifying
-a change against real hardware before consuming it from another app.
+a change against real hardware before consuming it from another app. It also
+has a raw command box for sending ELM327 commands directly. The commands it
+documents are listed in [`example/README.md`](example/README.md).

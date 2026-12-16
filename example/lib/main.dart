@@ -6,6 +6,7 @@ import 'package:obd2_kit/obd2_kit.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'nhtsa_service.dart';
+import 'raw_commands.dart';
 import 'settings.dart';
 
 void main() {
@@ -139,6 +140,11 @@ class _TesterHomePageState extends State<TesterHomePage> {
   bool _scanning = false;
   ObdConnectionState _connectionState = ObdConnectionState.disconnected;
 
+  // Raw command box: sends one line through Obd2Client.sendRaw.
+  final _rawController = TextEditingController();
+  bool _rawSending = false;
+  String? _rawResult;
+
   late final List<_Operation> _operations = [
     _Operation('Mode 09, PID 0x02', 'Read VIN', (client) async {
       final vin = await client.readVin();
@@ -215,6 +221,14 @@ class _TesterHomePageState extends State<TesterHomePage> {
         _cancelAllWatches();
       }
     });
+    // Debug log for every command, from functions and the raw box alike.
+    // JSON-encoding shows hidden \r, \n and spaces.
+    _client.exchanges.listen((e) {
+      debugPrint(
+        'OBD ${jsonEncode(e.command)} -> ${jsonEncode(e.response)}'
+        '${e.timedOut ? ' (timed out)' : ''}',
+      );
+    });
   }
 
   void _cancelAllWatches() {
@@ -248,8 +262,114 @@ class _TesterHomePageState extends State<TesterHomePage> {
   @override
   void dispose() {
     _cancelAllWatches();
+    _rawController.dispose();
     _client.dispose();
     super.dispose();
+  }
+
+  /// Sends the raw box's command line and shows the reply exactly as the
+  /// adapter sent it, with an escaped copy so `\r` and missing spaces show.
+  Future<void> _sendRawCommand([String? override]) async {
+    final cmd = (override ?? _rawController.text).trim().toUpperCase();
+    if (cmd.isEmpty || _rawSending) return;
+    if (override != null) _rawController.text = cmd;
+    setState(() {
+      _rawSending = true;
+      _rawResult = null;
+    });
+    try {
+      final reply = await _client.sendRaw(cmd);
+      setState(() => _rawResult = 'Reply:\n$reply\n\nEscaped:\n${jsonEncode(reply)}');
+    } catch (e) {
+      setState(() => _rawResult = 'Error: $e');
+    } finally {
+      setState(() => _rawSending = false);
+    }
+  }
+
+  void _fillRaw(String cmd) {
+    _rawController.text = cmd;
+    _rawController.selection = TextSelection.collapsed(offset: cmd.length);
+  }
+
+  Widget _buildRawCommandCard(bool connected) {
+    const quick = ['ATS0', 'ATS1', 'ATH0', 'ATH1', 'ATRV', '010C', '0902'];
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text('Raw command', style: theme.textTheme.titleMedium),
+            ),
+            IconButton(
+              tooltip: 'Command reference',
+              icon: const Icon(Icons.info_outline),
+              onPressed: () => showModalBottomSheet(
+                context: context,
+                isScrollControlled: true,
+                builder: (_) => const RawCommandSheet(),
+              ),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _rawController,
+                enabled: connected && !_rawSending,
+                autocorrect: false,
+                enableSuggestions: false,
+                textCapitalization: TextCapitalization.characters,
+                style: const TextStyle(fontFamily: 'monospace'),
+                decoration: const InputDecoration(
+                  hintText: 'e.g. ATS0 or 010C',
+                  isDense: true,
+                ),
+                onSubmitted: connected ? (_) => _sendRawCommand() : null,
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: connected && !_rawSending ? _sendRawCommand : null,
+              child: _rawSending
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Send'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final cmd in quick)
+              ActionChip(
+                label: Text(cmd, style: const TextStyle(fontFamily: 'monospace')),
+                onPressed: connected && !_rawSending ? () => _fillRaw(cmd) : null,
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'ATS/ATH changes stay in effect until ATD or reconnect.',
+          style: theme.textTheme.bodySmall,
+        ),
+        if (_rawResult != null) ...[
+          const SizedBox(height: 8),
+          SelectableText(
+            _rawResult!,
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+          ),
+        ],
+      ],
+    );
   }
 
   /// Requests BLE permissions. Returns true if all were granted, false if
@@ -339,14 +459,7 @@ class _TesterHomePageState extends State<TesterHomePage> {
     // so the raw view is the reply the decoded result came from, not a second
     // command sent just to display it.
     final exchanges = <ObdExchange>[];
-    final sub = _client.exchanges.listen((e) {
-      exchanges.add(e);
-      // Debug aid: JSON-encoding shows hidden \r, \n and spaces in the log.
-      debugPrint(
-        'OBD ${jsonEncode(e.command)} -> ${jsonEncode(e.response)}'
-        '${e.timedOut ? ' (timed out)' : ''}',
-      );
-    });
+    final sub = _client.exchanges.listen(exchanges.add);
     try {
       final result = await op.run(_client);
       setState(() => op.result = result);
@@ -432,6 +545,8 @@ class _TesterHomePageState extends State<TesterHomePage> {
                 onTap: () => _connect(device),
               ),
           ],
+          const Divider(height: 32),
+          _buildRawCommandCard(connected),
           const Divider(height: 32),
           Text('Functions', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),

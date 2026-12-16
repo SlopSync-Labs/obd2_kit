@@ -63,6 +63,19 @@ class Obd2Client {
   StreamController<String>? _responseController;
   Duration _commandTimeout = const Duration(seconds: 15);
 
+  // Set by a test (see attachTestSession) instead of a real BLE device.
+  bool _testSession = false;
+
+  // The ATH/ATS modes the caller last set through sendRaw. readVin restores
+  // these after it changes the modes for its own read. Defaults match a fresh
+  // ELM327 session: headers off, spaces on.
+  bool _headersOn = false;
+  bool _spacesOn = true;
+
+  // Serializes whole operations (a readVin sequence, a sendRaw plus its mode
+  // tracking) so another caller cannot see the temporary modes in between.
+  Future<void> _opChain = Future.value();
+
   // Serializes command execution so two callers can never have overlapping
   // sends in flight on the same session (e.g. a background watchPid poll and
   // a manual read triggered at the same time) — each waits for the previous
@@ -179,6 +192,7 @@ class Obd2Client {
     _responseController = null;
     _sendCommand = null;
     _sessionDevice = null;
+    _testSession = false;
   }
 
   /// Whether the given device id currently has a live BLE connection, per
@@ -217,6 +231,9 @@ class Obd2Client {
   /// [timeout] is per command. The session's init uses a longer limit, so a
   /// slow first command does not fail the connection. Throws [ObdTimeout] if
   /// the adapter does not answer in time.
+  ///
+  /// The client remembers the ATH and ATS modes set here, so [readVin] can
+  /// restore them after its own read. The reply is returned unchanged.
   Future<String> sendRaw(
     String cmd, {
     String? deviceId,
@@ -227,7 +244,9 @@ class Obd2Client {
       timeout: const Duration(seconds: 15),
       action: (send) async {
         try {
-          return await send(cmd, timeout: timeout);
+          final reply = await send(cmd, timeout: timeout);
+          _trackMode(cmd, reply);
+          return reply;
         } on TimeoutException {
           throw ObdTimeout(cmd, timeout);
         }
@@ -235,9 +254,16 @@ class Obd2Client {
     );
   }
 
-  /// Reads the vehicle's VIN over the connected OBD-II adapter using the
-  /// standard ELM327 AT-command init sequence followed by a Mode 09 PID 02
-  /// (VIN) request. Returns null if the response couldn't be parsed.
+  /// Reads the vehicle's VIN over the connected OBD-II adapter, using the
+  /// standard ELM327 init and a Mode 09 PID 02 (VIN) request.
+  ///
+  /// Returns the 17-character VIN, or null if the reply cannot be parsed or is
+  /// ambiguous (several modules report different VINs). The raw adapter text
+  /// is emitted on [exchanges].
+  ///
+  /// The result does not depend on how the caller configured the adapter: the
+  /// read sets headers on (`ATH1`) and spaces on (`ATS1`). Afterwards the
+  /// modes the caller last set through [sendRaw] are restored (best effort).
   Future<String?> readVin({
     String? deviceId,
     Duration timeout = const Duration(seconds: 15),
@@ -245,30 +271,100 @@ class Obd2Client {
     return _withElmSession(
       deviceId: deviceId,
       timeout: timeout,
-      action: (sendCommand) async {
-        // Headers on, so each module's frames carry its CAN ID and ISO-TP
-        // framing, which parseVinResponse reassembles. Restore headers off
-        // afterwards: ATWS only runs once per connection, so the setting
-        // would otherwise persist for the rest of the session.
-        await sendCommand('ATH1');
+      action: (send) async {
         try {
-          var response = await sendCommand('0902');
+          // Headers on so each module's frames carry its CAN ID and ISO-TP
+          // framing. Spaces on so the reply can be split into bytes.
+          await send('ATH1');
+          await send('ATS1');
+          var response = await send('0902');
           // Seen on hardware: the first request after init often returns
           // UNABLE TO CONNECT while the adapter searches for the protocol
           // (ATSP0). A retry succeeds, so try once more before giving up.
           if (response.contains('UNABLE TO CONNECT')) {
-            response = await sendCommand('0902');
+            response = await send('0902');
           }
           return parseVinResponse(response);
         } finally {
-          try {
-            await sendCommand('ATH0');
-          } catch (_) {
-            // Best effort: a failed restore must not hide the VIN result.
-          }
+          await _restoreModes(send);
         }
       },
     );
+  }
+
+  /// Attaches an in-memory adapter instead of a BLE device, for tests. Runs
+  /// the same init as a real session. [send] answers each command line.
+  @visibleForTesting
+  Future<void> attachTestSession(
+    Future<String> Function(String cmd, {Duration? timeout}) send,
+  ) async {
+    _sendCommand = send;
+    _testSession = true;
+    await _runInit(send);
+  }
+
+  /// Runs the ELM327 reset and sets the tracked modes to the session defaults.
+  Future<void> _runInit(
+    Future<String> Function(String cmd, {Duration? timeout}) send,
+  ) async {
+    // ATWS (warm start) rather than ATZ (full reset) — ATZ power-cycles the
+    // ELM327 chip, which on many BLE clones drops the BLE connection itself
+    // mid-init, causing every subsequent command to time out. This only
+    // needs to run once per BLE connection, not before every command.
+    for (final cmd in ['ATWS', 'ATE0', 'ATL0', 'ATSP0']) {
+      await send(cmd);
+    }
+    _headersOn = false;
+    _spacesOn = true;
+  }
+
+  /// Sets the modes back to what the caller last set through [sendRaw].
+  Future<void> _restoreModes(
+    Future<String> Function(String cmd, {Duration? timeout}) send,
+  ) async {
+    for (final cmd in [
+      'ATH${_headersOn ? 1 : 0}',
+      'ATS${_spacesOn ? 1 : 0}',
+    ]) {
+      try {
+        await send(cmd);
+      } catch (_) {
+        // Best effort: a failed restore must not hide the VIN result.
+      }
+    }
+  }
+
+  /// Updates the tracked modes from a command the caller sent. A rejected
+  /// command (`?`) changes nothing. ATH and ATS count only with an `OK` reply.
+  /// The reset commands count whatever their reply text (ATZ replies with the
+  /// version string, not `OK`), because they reset the adapter either way.
+  void _trackMode(String cmd, String reply) {
+    if (reply.contains('?')) return;
+    final c = cmd.toUpperCase().replaceAll(' ', '');
+    if (c == 'ATD' || c == 'ATZ' || c == 'ATWS') {
+      _headersOn = false;
+      _spacesOn = true;
+      return;
+    }
+    if (!reply.contains('OK')) return;
+    if (c == 'ATH0') _headersOn = false;
+    if (c == 'ATH1') _headersOn = true;
+    if (c == 'ATS0') _spacesOn = false;
+    if (c == 'ATS1') _spacesOn = true;
+  }
+
+  /// Runs [op] after every operation queued before it has finished.
+  Future<T> _runExclusive<T>(Future<T> Function() op) {
+    final previous = _opChain;
+    final done = Completer<void>();
+    _opChain = done.future;
+    return previous.then((_) async {
+      try {
+        return await op();
+      } finally {
+        done.complete();
+      }
+    });
   }
 
   /// True if any line looks like an ELM327 frame with headers on: a 3-digit
@@ -482,20 +578,26 @@ class Obd2Client {
     required Future<T> Function(
       Future<String> Function(String cmd, {Duration? timeout}) sendCommand,
     ) action,
-  }) async {
-    final bleDevice = _device ??
-        (deviceId != null ? fbp.BluetoothDevice.fromId(deviceId) : null);
-    if (bleDevice == null || !bleDevice.isConnected) {
-      throw StateError('No connected OBD-II adapter');
-    }
+  }) {
+    return _runExclusive(() async {
+      if (_testSession && _sendCommand != null) {
+        return action(_sendCommand!);
+      }
 
-    if (_sendCommand == null || _sessionDevice?.remoteId != bleDevice.remoteId) {
-      await _closeSession();
-      await _openSession(bleDevice, timeout);
-      _sessionDevice = bleDevice;
-    }
+      final bleDevice = _device ??
+          (deviceId != null ? fbp.BluetoothDevice.fromId(deviceId) : null);
+      if (bleDevice == null || !bleDevice.isConnected) {
+        throw StateError('No connected OBD-II adapter');
+      }
 
-    return action(_sendCommand!);
+      if (_sendCommand == null || _sessionDevice?.remoteId != bleDevice.remoteId) {
+        await _closeSession();
+        await _openSession(bleDevice, timeout);
+        _sessionDevice = bleDevice;
+      }
+
+      return action(_sendCommand!);
+    });
   }
 
   Future<void> _openSession(fbp.BluetoothDevice bleDevice, Duration timeout) async {
@@ -588,13 +690,7 @@ class Obd2Client {
     _sendCommand = sendCommand;
     _commandTimeout = timeout;
 
-    // ATWS (warm start) rather than ATZ (full reset) — ATZ power-cycles the
-    // ELM327 chip, which on many BLE clones drops the BLE connection itself
-    // mid-init, causing every subsequent command to time out. This only
-    // needs to run once per BLE connection, not before every command.
-    for (final cmd in ['ATWS', 'ATE0', 'ATL0', 'ATSP0']) {
-      await sendCommand(cmd);
-    }
+    await _runInit(sendCommand);
   }
 
   /// Parses a (possibly multi-line) Mode 09 PID 02 response into a 17-char

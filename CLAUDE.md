@@ -13,7 +13,8 @@ License: MIT. Public repo: https://github.com/SlopSync-Labs/obd2_kit
 - `lib/src/obd_pid.dart` — Mode 01 PID definitions and decoding
 - `lib/src/obd_isotp.dart` — ISO-TP (ISO 15765-2) reassembly for headers-on (`ATH1`) replies
 - `test/obd_client_test.dart` — unit tests (no hardware needed)
-- `example/` — Flutter demo app (`lib/main.dart`, `lib/nhtsa_service.dart`, `lib/settings.dart`)
+- `test/obd_readvin_modes_test.dart` — readVin and sendRaw against a fake ELM327 (`attachTestSession`), no hardware
+- `example/` — Flutter demo app (`lib/main.dart`, `lib/nhtsa_service.dart`, `lib/settings.dart`, `lib/raw_commands.dart` for the raw box command reference; command docs in `example/README.md`)
 
 ## Commands
 - Library tests: `flutter test` (from repo root)
@@ -31,9 +32,9 @@ License: MIT. Public repo: https://github.com/SlopSync-Labs/obd2_kit
 - Known: Flutter warns Gradle 9.3.1 will soon be unsupported and recommends 9.5.0 or newer. Not yet upgraded.
 - Known: `flutter analyze` reports 2 info-level deprecation notes for `package:flutter/material.dart` in `example/lib/`.
 - `example/pubspec.lock` is committed (app, so pinned versions are kept). The root `pubspec.lock` stays ignored (package).
-- Tests: 39 passing.
+- Tests: 62 passing.
 - VIN parsing: multi-line replies repeat the `49 02 <frame no.>` header on every line. `parseVinResponse` now strips it from each line (it previously stripped only the first, so the repeated `49` leaked in as `I`). Checked against the reply captured from a real adapter (decodes to `YS3ED55E300000000`, confirmed by Jason); on-phone re-run pending.
-- VIN read sends `ATH1`, then `0902`, then `ATH0` to restore headers off (best effort). Headers-on replies go through `reassembleIsoTp`. Modules reporting different VINs return null. Headers-off replies use the legacy parser. Hardware finding (2026-12-16): the test car answers with KWP/ISO 9141 frames (`48 6B 11` header, checksum last), not CAN. The legacy headers-on path strips that framing. ISO-TP reassembly is for CAN vehicles and isn't exercised by this car. The first `0902` after connect returned `UNABLE TO CONNECT`; the retry worked.
+- VIN read sets `ATH1` and `ATS1` for the read, retries `0902` once on `UNABLE TO CONNECT`, then restores the modes `sendRaw` last set (tracked in `_headersOn`/`_spacesOn`; defaults headers off, spaces on). Restore is best effort. Whole operations are serialized through `_runExclusive`. `sendRaw` output is unchanged. Headers-on replies go through `reassembleIsoTp`. Modules reporting different VINs return null. KWP and headers-off replies use the legacy path.
 - `example/lib/main.dart` logs every exchange with `debugPrint` (`OBD "cmd" -> "reply"`) for debugging. Remove or keep before merging.
 
 ## Running log
@@ -49,3 +50,6 @@ License: MIT. Public repo: https://github.com/SlopSync-Labs/obd2_kit
 - 2026-12-16 (later still): VIN check on Pixel, second run. The first `0902` after connect again returned `UNABLE TO CONNECT`; the second worked. `readVin` now retries once on `UNABLE TO CONNECT`. Open: the first run's log has no `ATH0` restore after the failed read, so headers may stay on after a failed read. Not yet explained. Not committed.
 - 2026-12-16 (VIN retry confirmed): Pixel run with retry. First `0902` returned `UNABLE TO CONNECT`, the automatic retry returned the headers-on KWP reply, and `ATH0` restored headers off. The earlier missing `ATH0` did not recur; still unexplained. Not committed.
 - 2026-12-16: PR #4 (`feature/raw-response-menu` into `release/0.2.0`) opened. Merged to `release/0.2.0` (merge commit) on 2026-12-16, after Jason asked for it. Not merged to `main`.
+- 2026-12-16 (readVin mode independence): branch `feature/readvin-mode-independence` off `release/0.2.0`. readVin no longer depends on the caller's ATH/ATS state (fixes null when a caller sent `ATS0`). 62 tests pass (23 new, fake-adapter based). Not committed; merge needs Jason's OK.
+- 2026-12-16 (raw box): Correction: the example app had no raw command box. The earlier instruction to send `ATS0` "from the raw box" was wrong. Added it: `example/lib/main.dart` (`_sendRawCommand`, `_buildRawCommandCard`) and `example/lib/raw_commands.dart` (command reference, shown in an info sheet). Documented in `example/README.md`; the root README now points there. CHANGELOG updated. Hardware check of the spaces-off case still pending. Not committed.
+- 2026-12-16 (raw log fix): The raw box did not appear in `adb logcat` because the debug log was only attached to function runs. Moved the `OBD` debug log to one subscription in `initState`, so raw-box commands are logged too. Found when the user sent `ATS0` then `0902` from the box and no OBD lines appeared. Not committed.
