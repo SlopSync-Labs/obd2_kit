@@ -1,5 +1,10 @@
 ## 0.2.0-dev (not released)
 
+* Added `Obd2Client.checkVehicle()`, which returns a `VehicleCheck` with a
+  `VehicleState` (`vehicleOk`, `adapterOnly`, `unknown`) and the protocol the
+  adapter settled on. It sends `0100` before `ATDPN`, because `ATDPN` sent
+  first reports `A0` (auto).
+
 * `readVin()` no longer depends on how the caller set the adapter. It sets
   headers and spaces on for its read, then restores the modes `sendRaw` last
   set. Before this, a caller's `ATS0` made the VIN come back `null`.
