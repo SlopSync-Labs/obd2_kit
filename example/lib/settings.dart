@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Persisted tester-app settings: theme mode and live-watch poll interval.
+/// Persisted tester-app settings: theme mode, live-watch poll interval, and
+/// whether to show raw adapter responses alongside function results.
 class AppSettings {
   static const _themeModeKey = 'theme_mode';
   static const _pollIntervalMsKey = 'poll_interval_ms';
+  static const _showRawKey = 'show_raw_responses';
 
   static const defaultPollInterval = Duration(seconds: 1);
 
@@ -32,9 +34,20 @@ class AppSettings {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_pollIntervalMsKey, interval.inMilliseconds);
   }
+
+  static Future<bool> loadShowRaw() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_showRawKey) ?? false;
+  }
+
+  static Future<void> saveShowRaw(bool show) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_showRawKey, show);
+  }
 }
 
-/// Modal sheet for adjusting theme mode and live-watch poll interval.
+/// Modal sheet for adjusting theme mode, live-watch poll interval, and raw
+/// response display.
 class SettingsSheet extends StatefulWidget {
   const SettingsSheet({
     super.key,
@@ -42,12 +55,16 @@ class SettingsSheet extends StatefulWidget {
     required this.onThemeModeChanged,
     required this.pollInterval,
     required this.onPollIntervalChanged,
+    required this.showRaw,
+    required this.onShowRawChanged,
   });
 
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final Duration pollInterval;
   final ValueChanged<Duration> onPollIntervalChanged;
+  final bool showRaw;
+  final ValueChanged<bool> onShowRawChanged;
 
   @override
   State<SettingsSheet> createState() => _SettingsSheetState();
@@ -56,6 +73,7 @@ class SettingsSheet extends StatefulWidget {
 class _SettingsSheetState extends State<SettingsSheet> {
   late ThemeMode _themeMode = widget.themeMode;
   late double _pollIntervalMs = widget.pollInterval.inMilliseconds.toDouble();
+  late bool _showRaw = widget.showRaw;
 
   @override
   Widget build(BuildContext context) {
@@ -96,6 +114,19 @@ class _SettingsSheetState extends State<SettingsSheet> {
               onChanged: (value) => setState(() => _pollIntervalMs = value),
               onChangeEnd: (value) {
                 widget.onPollIntervalChanged(Duration(milliseconds: value.round()));
+              },
+            ),
+            const SizedBox(height: 16),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Show raw adapter response'),
+              subtitle: const Text(
+                'Display the commands sent and raw replies under each function result.',
+              ),
+              value: _showRaw,
+              onChanged: (value) {
+                setState(() => _showRaw = value);
+                widget.onShowRawChanged(value);
               },
             ),
           ],

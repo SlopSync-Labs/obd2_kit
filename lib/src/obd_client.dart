@@ -22,6 +22,28 @@ class ObdTimeout implements Exception {
       'ObdTimeout: no reply to $command within ${limit.inMilliseconds} ms';
 }
 
+/// One command sent to the adapter and the raw text that came back for it.
+///
+/// Emitted on [Obd2Client.exchanges] for every command, including the AT
+/// init commands. Useful for showing exactly what the adapter said.
+class ObdExchange {
+  const ObdExchange(this.command, this.response, {this.timedOut = false});
+
+  /// The command line sent, for example `010C`.
+  final String command;
+
+  /// The raw text received up to the ELM327 `>` prompt, unmodified. On a
+  /// timeout this is whatever partial text arrived before the timer expired
+  /// (possibly empty).
+  final String response;
+
+  /// True if no prompt arrived in time and [response] is partial.
+  final bool timedOut;
+
+  @override
+  String toString() => 'ObdExchange($command, timedOut: $timedOut): $response';
+}
+
 /// Thin wrapper over flutter_blue_plus so callers deal only in [ObdDevice].
 class Obd2Client {
   StreamSubscription<List<fbp.ScanResult>>? _scanSub;
@@ -51,6 +73,13 @@ class Obd2Client {
       StreamController<ObdConnectionState>.broadcast();
   Stream<ObdConnectionState> get connectionState =>
       _connectionStateController.stream;
+
+  final _exchangeController = StreamController<ObdExchange>.broadcast();
+
+  /// Every command sent to the adapter and its raw reply, in order. Events are
+  /// emitted as commands complete, so a listener can collect the exchanges
+  /// made by one operation. Nothing is sent or re-run to produce these.
+  Stream<ObdExchange> get exchanges => _exchangeController.stream;
 
   /// Scans for BLE devices. With [onlyObd] (the default), only devices that
   /// look like ELM327-style OBD-II adapters are listed: by advertised name
@@ -479,10 +508,16 @@ class Obd2Client {
         withoutResponse: writeWithoutResponse,
       );
       try {
-        return await responseFuture;
+        final response = await responseFuture;
+        _exchangeController.add(ObdExchange(cmd, response));
+        return response;
       } on TimeoutException {
-        // Drop any late reply to this command, so it cannot be taken as the
-        // answer to the next one.
+        // Report whatever partial text arrived before dropping it, then drop
+        // any late reply to this command, so it cannot be taken as the answer
+        // to the next one.
+        _exchangeController.add(
+          ObdExchange(cmd, buffer.toString(), timedOut: true),
+        );
         buffer.clear();
         rethrow;
       }
@@ -641,5 +676,6 @@ class Obd2Client {
 
   void dispose() {
     _connectionStateController.close();
+    _exchangeController.close();
   }
 }
