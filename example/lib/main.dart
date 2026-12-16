@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:obd2_kit/obd2_kit.dart';
@@ -338,7 +339,14 @@ class _TesterHomePageState extends State<TesterHomePage> {
     // so the raw view is the reply the decoded result came from, not a second
     // command sent just to display it.
     final exchanges = <ObdExchange>[];
-    final sub = _client.exchanges.listen(exchanges.add);
+    final sub = _client.exchanges.listen((e) {
+      exchanges.add(e);
+      // Debug aid: JSON-encoding shows hidden \r, \n and spaces in the log.
+      debugPrint(
+        'OBD ${jsonEncode(e.command)} -> ${jsonEncode(e.response)}'
+        '${e.timedOut ? ' (timed out)' : ''}',
+      );
+    });
     try {
       final result = await op.run(_client);
       setState(() => op.result = result);
