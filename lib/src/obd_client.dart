@@ -7,6 +7,7 @@ import 'obd_adapter_filter.dart';
 import 'obd_device.dart';
 import 'obd_isotp.dart';
 import 'obd_pid.dart';
+import 'obd_vehicle_check.dart';
 
 enum ObdConnectionState { disconnected, connecting, connected, error }
 
@@ -288,6 +289,45 @@ class Obd2Client {
         } finally {
           await _restoreModes(send);
         }
+      },
+    );
+  }
+
+  /// Checks whether a vehicle answers through the adapter, and which protocol
+  /// the adapter settled on.
+  ///
+  /// Sends `0100` first and `ATDPN` second. The protocol is only settled after
+  /// a request has gone out, so `ATDPN` sent first reports `A0` (auto). The
+  /// `0100` reply is classified by [classifyVehicleReply]. [timeout] applies
+  /// to `0100`, which can take several seconds while the adapter searches.
+  ///
+  /// Does not throw for "no vehicle": that gives [VehicleState.adapterOnly].
+  /// A timeout gives [VehicleState.unknown], and the protocol is null, because
+  /// the adapter may still send its late reply and that reply would be read as
+  /// the answer to `ATDPN`. A dropped link throws.
+  Future<VehicleCheck> checkVehicle({
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+  }) {
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: (send) async {
+        final String reply;
+        try {
+          reply = await send('0100', timeout: timeout);
+        } on TimeoutException {
+          return const VehicleCheck(VehicleState.unknown);
+        }
+        final state = classifyVehicleReply(reply);
+        final String? protocol;
+        try {
+          protocol = protocolFromReply(
+              await send('ATDPN', timeout: const Duration(seconds: 3)));
+        } on TimeoutException {
+          return VehicleCheck(state);
+        }
+        return VehicleCheck(state, protocol: protocol);
       },
     );
   }

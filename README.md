@@ -99,6 +99,24 @@ left it. `readVin()` returns the 17-character VIN, or `null` if the reply cannot
 be parsed or is ambiguous (for example, several modules report different
 VINs). The raw adapter text is on the `exchanges` stream.
 
+`checkVehicle()` tells whether a vehicle answers through the adapter. It sends
+`0100`, then `ATDPN`, so the protocol it returns is the one the adapter settled
+on:
+
+```dart
+final check = await client.checkVehicle();
+switch (check.state) {
+  case VehicleState.vehicleOk:      // a vehicle ECU answered
+  case VehicleState.adapterOnly:    // adapter answered, no vehicle (car off, etc.)
+  case VehicleState.unknown:        // no answer in time
+}
+print(check.protocol); // raw ATDPN reply, for example "A3", or null
+```
+
+It does not throw for "no vehicle". It throws only if the link drops. After a
+timeout the protocol is `null`, because a late reply to `0100` could otherwise
+be read as the `ATDPN` answer.
+
 `scan()` lists only OBD-looking adapters by default (name, or an advertised
 OBD serial service). Pass `onlyObd: false` to list every device.
 
