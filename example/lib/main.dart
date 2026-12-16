@@ -1,0 +1,477 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:obd2_kit/obd2_kit.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+import 'nhtsa_service.dart';
+import 'settings.dart';
+
+void main() {
+  runApp(const Obd2KitTesterApp());
+}
+
+class Obd2KitTesterApp extends StatefulWidget {
+  const Obd2KitTesterApp({super.key});
+
+  @override
+  State<Obd2KitTesterApp> createState() => _Obd2KitTesterAppState();
+}
+
+class _Obd2KitTesterAppState extends State<Obd2KitTesterApp> {
+  ThemeMode _themeMode = ThemeMode.system;
+  Duration _pollInterval = AppSettings.defaultPollInterval;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSettings();
+  }
+
+  Future<void> _loadSettings() async {
+    final themeMode = await AppSettings.loadThemeMode();
+    final pollInterval = await AppSettings.loadPollInterval();
+    if (!mounted) return;
+    setState(() {
+      _themeMode = themeMode;
+      _pollInterval = pollInterval;
+    });
+  }
+
+  void _onThemeModeChanged(ThemeMode mode) {
+    setState(() => _themeMode = mode);
+    AppSettings.saveThemeMode(mode);
+  }
+
+  void _onPollIntervalChanged(Duration interval) {
+    setState(() => _pollInterval = interval);
+    AppSettings.savePollInterval(interval);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'OBD2 Kit',
+      theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
+      darkTheme: ThemeData(
+        colorSchemeSeed: Colors.teal,
+        brightness: Brightness.dark,
+        useMaterial3: true,
+      ),
+      themeMode: _themeMode,
+      home: TesterHomePage(
+        themeMode: _themeMode,
+        onThemeModeChanged: _onThemeModeChanged,
+        pollInterval: _pollInterval,
+        onPollIntervalChanged: _onPollIntervalChanged,
+      ),
+    );
+  }
+}
+
+/// One supported library function, wired to a button that invokes it and
+/// shows its result inline — lets you sanity-check obd2_kit against real
+/// hardware before wiring it into a consuming app.
+class _PermissionsPermanentlyDenied implements Exception {}
+
+class _Operation {
+  _Operation(this.header, this.description, this.run, {this.pid});
+
+  /// e.g. "Mode 01, PID 0x0C".
+  final String header;
+
+  /// e.g. "Engine RPM".
+  final String description;
+
+  final Future<String> Function(Obd2Client client) run;
+
+  /// Set only for registered Mode 01 PID operations — lets the UI offer a
+  /// live-watch toggle backed by [Obd2Client.watchPid].
+  final int? pid;
+
+  String? result;
+  bool running = false;
+  StreamSubscription<ObdReading?>? watchSub;
+}
+
+class TesterHomePage extends StatefulWidget {
+  const TesterHomePage({
+    super.key,
+    required this.themeMode,
+    required this.onThemeModeChanged,
+    required this.pollInterval,
+    required this.onPollIntervalChanged,
+  });
+
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode> onThemeModeChanged;
+  final Duration pollInterval;
+  final ValueChanged<Duration> onPollIntervalChanged;
+
+  @override
+  State<TesterHomePage> createState() => _TesterHomePageState();
+}
+
+class _TesterHomePageState extends State<TesterHomePage> {
+  final _client = Obd2Client();
+
+  final List<ObdDevice> _devices = [];
+  ObdDevice? _selectedDevice;
+  bool _scanning = false;
+  ObdConnectionState _connectionState = ObdConnectionState.disconnected;
+
+  late final List<_Operation> _operations = [
+    _Operation('Mode 09, PID 0x02', 'Read VIN', (client) async {
+      final vin = await client.readVin();
+      if (vin == null) return '(no VIN returned — adapter response unparseable)';
+      final decoded = await decodeVin(vin);
+      if (decoded == null) return '$vin (decode failed / not found)';
+      final trimPart = decoded.trim != null ? ' ${decoded.trim}' : '';
+      return '$vin\n${decoded.year} ${decoded.make} ${decoded.model}$trimPart';
+    }),
+    _Operation('Mode 01, PID 0xA6', 'Read Mileage', (client) async {
+      final km = await client.readMileageKm();
+      return km != null
+          ? '${km.toStringAsFixed(1)} km'
+          : '(not supported by this vehicle, or unparseable)';
+    }),
+    _Operation('Mode 01, PID 0x00/0x20/...', 'Locate Available PIDs', (client) async {
+      final pids = await client.readSupportedPids();
+      if (pids.isEmpty) return '(none reported / unparseable)';
+      _populatePidOperations(pids);
+      final sorted = pids.toList()..sort();
+      final list =
+          sorted.map((p) => '0x${p.toRadixString(16).padLeft(2, '0').toUpperCase()}').join(', ');
+      return '${pids.length} supported: $list';
+    }),
+  ];
+
+  final List<_Operation> _pidOperations = [];
+  final List<_Operation> _unregisteredPidOperations = [];
+
+  /// Builds one operation per registered PID the vehicle reports as
+  /// supported, each run independently (rather than in one batched
+  /// request) — real adapters can misbehave under a long back-to-back
+  /// command sequence, so this keeps each read isolated and retriable on
+  /// its own. PIDs the vehicle supports but that have no [mode01Pids] entry
+  /// get a raw-bytes read instead, to help identify what they report before
+  /// adding a decoder for them.
+  void _populatePidOperations(Set<int> supportedPids) {
+    final matched = mode01Pids.values.where((def) => supportedPids.contains(def.pid)).toList()
+      ..sort((a, b) => a.pid.compareTo(b.pid));
+    final unregistered = supportedPids.where((pid) => !mode01Pids.containsKey(pid)).toList()
+      ..sort();
+    setState(() {
+      _pidOperations
+        ..clear()
+        ..addAll(matched.map((def) => _Operation(
+              'Mode 01, PID 0x${def.pid.toRadixString(16).padLeft(2, '0').toUpperCase()}',
+              def.name,
+              (client) async {
+                final reading = await client.readPid(def.pid);
+                return reading?.toString() ?? '(unparseable)';
+              },
+              pid: def.pid,
+            )));
+      _unregisteredPidOperations
+        ..clear()
+        ..addAll(unregistered.map((pid) => _Operation(
+              'Mode 01, PID 0x${pid.toRadixString(16).padLeft(2, '0').toUpperCase()}',
+              'Unidentified',
+              (client) async {
+                final bytes = await client.readPidRaw(pid);
+                if (bytes.isEmpty) return '(no data)';
+                return bytes.map((b) => b.toRadixString(16).padLeft(2, '0').toUpperCase()).join(' ');
+              },
+            )));
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _client.connectionState.listen((state) {
+      setState(() => _connectionState = state);
+      if (state != ObdConnectionState.connected) {
+        _cancelAllWatches();
+      }
+    });
+  }
+
+  void _cancelAllWatches() {
+    for (final op in _pidOperations) {
+      op.watchSub?.cancel();
+      op.watchSub = null;
+    }
+  }
+
+  void _toggleWatch(_Operation op) {
+    if (op.watchSub != null) {
+      op.watchSub!.cancel();
+      setState(() => op.watchSub = null);
+      return;
+    }
+    final sub = _client.watchPid(op.pid!, interval: widget.pollInterval).listen(
+      (reading) {
+        setState(() => op.result = reading?.toString() ?? '(unparseable)');
+      },
+      onError: (Object e) {
+        setState(() {
+          op.result = 'Error: $e';
+          op.watchSub = null;
+        });
+      },
+      cancelOnError: true,
+    );
+    setState(() => op.watchSub = sub);
+  }
+
+  @override
+  void dispose() {
+    _cancelAllWatches();
+    _client.dispose();
+    super.dispose();
+  }
+
+  /// Requests BLE permissions. Returns true if all were granted, false if
+  /// denied but re-promptable, and throws [_PermissionsPermanentlyDenied] if
+  /// any were permanently denied (Android won't show its dialog again in
+  /// that case — the user has to grant it from system Settings instead).
+  Future<bool> _requestBlePermissions() async {
+    // Location isn't requested here: BLUETOOTH_SCAN is declared with
+    // android:usesPermissionFlags="neverForLocation" in the manifest, so
+    // Android 12+ doesn't require it. ACCESS_FINE_LOCATION is only declared
+    // there for API <=30, where permission_handler would otherwise always
+    // report it denied (the permission isn't registered above API 30),
+    // permanently blocking the "all granted" check below.
+    final statuses = await [
+      Permission.bluetoothScan,
+      Permission.bluetoothConnect,
+    ].request();
+    if (statuses.values.any((s) => s.isPermanentlyDenied)) {
+      throw _PermissionsPermanentlyDenied();
+    }
+    return statuses.values.every((s) => s.isGranted);
+  }
+
+  Future<void> _scan() async {
+    try {
+      final granted = await _requestBlePermissions();
+      if (!granted) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Bluetooth/location permissions are required to scan.'),
+        ));
+        return;
+      }
+    } on _PermissionsPermanentlyDenied {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text(
+          'Permissions were denied. Grant them from system Settings to scan.',
+        ),
+        action: SnackBarAction(label: 'Open Settings', onPressed: openAppSettings),
+      ));
+      return;
+    }
+
+    setState(() {
+      _devices.clear();
+      _scanning = true;
+    });
+    try {
+      await for (final device in _client.scan()) {
+        if (!mounted) return;
+        setState(() => _devices.add(device));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Scan failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Future<void> _connect(ObdDevice device) async {
+    setState(() => _selectedDevice = device);
+    try {
+      await _client.connect(device);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Connect failed: $e')));
+    }
+  }
+
+  Future<void> _disconnect() async {
+    await _client.disconnect();
+    setState(() => _selectedDevice = null);
+  }
+
+  Future<void> _runOperation(_Operation op) async {
+    setState(() {
+      op.running = true;
+      op.result = null;
+    });
+    try {
+      final result = await op.run(_client);
+      setState(() => op.result = result);
+    } catch (e) {
+      setState(() => op.result = 'Error: $e');
+    } finally {
+      setState(() => op.running = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final connected = _connectionState == ObdConnectionState.connected;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('OBD2 Kit'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.settings),
+            onPressed: () => showModalBottomSheet(
+              context: context,
+              builder: (context) => SettingsSheet(
+                themeMode: widget.themeMode,
+                onThemeModeChanged: widget.onThemeModeChanged,
+                pollInterval: widget.pollInterval,
+                onPollIntervalChanged: widget.onPollIntervalChanged,
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          16 + MediaQuery.of(context).padding.bottom,
+        ),
+        children: [
+          Text('Connection', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text('State: ${_connectionState.name}'),
+              const Spacer(),
+              if (connected)
+                OutlinedButton(
+                  onPressed: _disconnect,
+                  child: const Text('Disconnect'),
+                )
+              else
+                ElevatedButton(
+                  onPressed: _scanning ? null : _scan,
+                  child: Text(_scanning ? 'Scanning…' : 'Scan'),
+                ),
+            ],
+          ),
+          if (!connected) ...[
+            const SizedBox(height: 8),
+            for (final device in _devices)
+              ListTile(
+                title: Text(device.displayName),
+                subtitle: Text(device.id),
+                selected: device.id == _selectedDevice?.id,
+                onTap: () => _connect(device),
+              ),
+          ],
+          const Divider(height: 32),
+          Text('Functions', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          for (final op in _operations) _buildOperationCard(op, connected),
+          if (_pidOperations.isNotEmpty) ...[
+            const Divider(height: 32),
+            Text(
+              'Supported PIDs (${_pidOperations.length})',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            for (final op in _pidOperations) _buildOperationCard(op, connected),
+          ],
+          if (_unregisteredPidOperations.isNotEmpty) ...[
+            const Divider(height: 32),
+            Text(
+              'Unidentified PIDs (${_unregisteredPidOperations.length})',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const Text(
+              'Supported by this vehicle but not yet decoded by obd2_kit — '
+              'run one to see its raw response bytes.',
+            ),
+            const SizedBox(height: 8),
+            for (final op in _unregisteredPidOperations) _buildOperationCard(op, connected),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOperationCard(_Operation op, bool connected) {
+    final watching = op.watchSub != null;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      Text(op.header, style: Theme.of(context).textTheme.labelMedium),
+                      if (watching) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.red,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'LIVE',
+                            style: TextStyle(color: Colors.white, fontSize: 10),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (op.pid != null) ...[
+                  OutlinedButton(
+                    onPressed: connected ? () => _toggleWatch(op) : null,
+                    child: Text(watching ? 'Stop' : 'Watch'),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                FilledButton(
+                  onPressed: connected && !op.running && !watching ? () => _runOperation(op) : null,
+                  child: op.running
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Run'),
+                ),
+              ],
+            ),
+            Text(op.description),
+            if (op.result != null) ...[
+              const SizedBox(height: 8),
+              SelectableText(op.result!),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

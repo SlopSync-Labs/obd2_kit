@@ -1,0 +1,81 @@
+# obd2_kit
+
+A minimal, dependency-light OBD-II BLE library for ELM327-compatible
+adapters — BLE transport, ELM327 init, VIN, and live PID data.
+
+## Why this exists
+
+The pub.dev `obd2` package is the only existing Flutter/Dart OBD-II SDK, but
+it's pre-1.0, doesn't support VIN retrieval, and marks DTC/telemetry as
+experimental. It also forces `flutter_blue_plus ^2.1.0`, which requires
+declaring a `License` as of version 2.0.0 (nonprofit or paid, for
+commercial use).
+
+`obd2_kit` is a from-scratch alternative covering BLE transport + ELM327
+AT-command init + VIN (Mode 09) + Mode 01 PID data, ported from code
+already confirmed working against real hardware (a Veepeak ELM327 BLE
+adapter).
+
+## `flutter_blue_plus` version
+
+This package pins `flutter_blue_plus` to the 1.x line
+(`>=1.30.0 <2.0.0`), which doesn't require declaring a `License`. If a
+future need requires 2.x-only functionality, that'll mean taking on the
+license declaration at that point — a deliberate tradeoff for now.
+
+## Scope
+
+- BLE transport: scan / connect / disconnect / connection-state streams.
+- ELM327 AT-command init (`ATWS` warm start, not `ATZ` — see note below).
+- VIN read (Mode 09 PID 02).
+- Mode 01 PID data: a registry of common PIDs (RPM, speed, coolant temp,
+  fuel trims, throttle position, odometer, and more — see
+  `lib/src/obd_pid.dart`) that's meant to grow over time as more PIDs are
+  needed. Adding a new PID is a single entry in that registry — no other
+  code changes required.
+- `readSupportedPids()` to discover which Mode 01 PIDs a given vehicle's
+  ECU actually supports, and `readAllSupportedData()` to read every
+  registered PID the vehicle supports in one connection session.
+
+DTC read/clear (Mode 03/04) is out of scope for now.
+
+Notes:
+- Odometer (PID A6) is a newer addition to the OBD-II standard (SAE
+  J1979-2 / WWH-OBD, ~2016+) — older vehicles' ECUs won't support it.
+- The init sequence uses `ATWS` (warm start) rather than `ATZ` (full
+  reset) — `ATZ` power-cycles the ELM327 chip, which drops the BLE
+  connection itself on many clone adapters mid-init.
+
+## Usage
+
+```dart
+import 'package:obd2_kit/obd2_kit.dart';
+
+final client = Obd2Client();
+
+// Scan for nearby OBD-II adapters.
+final device = await client.scan().first;
+await client.connect(device);
+
+// VIN and mileage.
+final vin = await client.readVin();
+final mileageKm = await client.readMileageKm();
+
+// A single registered PID.
+final rpm = await client.readPid(0x0C); // Engine RPM
+
+// Every registered PID the vehicle supports, in one session.
+final readings = await client.readAllSupportedData();
+for (final r in readings) {
+  print(r); // e.g. "Engine RPM: 1726 rpm (PID 0x0C)"
+}
+
+await client.disconnect();
+client.dispose();
+```
+
+## Example app
+
+`example/` is a small Android tester app — a list of every supported
+function with a button to run it and see its result, useful for verifying
+a change against real hardware before consuming it from another app.

@@ -1,0 +1,568 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_blue_plus/flutter_blue_plus.dart' as fbp;
+
+import 'obd_device.dart';
+import 'obd_pid.dart';
+
+enum ObdConnectionState { disconnected, connecting, connected, error }
+
+/// Thin wrapper over flutter_blue_plus so callers deal only in [ObdDevice].
+class Obd2Client {
+  StreamSubscription<List<fbp.ScanResult>>? _scanSub;
+  fbp.BluetoothDevice? _device;
+
+  // Cached ELM327 session (write/notify characteristics + the AT init
+  // sequence already run) for the currently connected device. Rebuilding
+  // this — and re-running the full ATWS/ATE0/ATL0/ATSP0 reset — on every
+  // single read call is slow and, on real BLE clones, unreliable if calls
+  // happen back-to-back (e.g. a user running several individual PID reads
+  // one after another from the tester app). Instead it's established once
+  // per connection and reused until [disconnect] tears it down.
+  fbp.BluetoothDevice? _sessionDevice;
+  Future<String> Function(String cmd)? _sendCommand;
+  StreamSubscription<List<int>>? _notifySub;
+  StreamController<String>? _responseController;
+  Duration _commandTimeout = const Duration(seconds: 15);
+
+  // Serializes command execution so two callers can never have overlapping
+  // sends in flight on the same session (e.g. a background watchPid poll and
+  // a manual read triggered at the same time) — each waits for the previous
+  // command's response before writing its own, since the ELM327's
+  // request/response model has no way to disambiguate interleaved replies.
+  Future<void> _lock = Future.value();
+
+  final _connectionStateController =
+      StreamController<ObdConnectionState>.broadcast();
+  Stream<ObdConnectionState> get connectionState =>
+      _connectionStateController.stream;
+
+  Stream<ObdDevice> scan({Duration timeout = const Duration(seconds: 10)}) {
+    final controller = StreamController<ObdDevice>.broadcast();
+    final seenIds = <String>{};
+    Timer? timeoutTimer;
+
+    controller.onListen = () async {
+      _scanSub = fbp.FlutterBluePlus.scanResults.listen((results) {
+        for (final result in results) {
+          final name = result.device.platformName;
+          if (name.isEmpty) continue;
+          if (seenIds.add(result.device.remoteId.str)) {
+            controller.add(ObdDevice(
+              id: result.device.remoteId.str,
+              platformName: name,
+            ));
+          }
+        }
+      });
+
+      // Always stop the scan and close the stream after [timeout], even if
+      // startScan below throws — otherwise a failed scan start (e.g. a
+      // previous scan not yet fully stopped) leaves the stream open forever
+      // and callers see scanning as permanently "stuck".
+      timeoutTimer = Timer(timeout, () async {
+        await stopScan();
+        if (!controller.isClosed) await controller.close();
+      });
+
+      try {
+        await fbp.FlutterBluePlus.startScan(timeout: timeout);
+      } catch (e, st) {
+        timeoutTimer?.cancel();
+        if (!controller.isClosed) {
+          controller.addError(e, st);
+          await stopScan();
+          await controller.close();
+        }
+      }
+    };
+
+    controller.onCancel = () {
+      timeoutTimer?.cancel();
+      return stopScan();
+    };
+
+    return controller.stream;
+  }
+
+  Future<void> stopScan() async {
+    await fbp.FlutterBluePlus.stopScan();
+    await _scanSub?.cancel();
+    _scanSub = null;
+  }
+
+  Future<void> connect(ObdDevice device) async {
+    _connectionStateController.add(ObdConnectionState.connecting);
+    try {
+      final bleDevice = fbp.BluetoothDevice.fromId(device.id);
+      await bleDevice.connect();
+      _device = bleDevice;
+      _connectionStateController.add(ObdConnectionState.connected);
+    } catch (e) {
+      _connectionStateController.add(ObdConnectionState.error);
+      rethrow;
+    }
+  }
+
+  Future<void> disconnect() async {
+    await _closeSession();
+    await _device?.disconnect();
+    _device = null;
+    _connectionStateController.add(ObdConnectionState.disconnected);
+  }
+
+  Future<void> _closeSession() async {
+    await _notifySub?.cancel();
+    _notifySub = null;
+    await _responseController?.close();
+    _responseController = null;
+    _sendCommand = null;
+    _sessionDevice = null;
+  }
+
+  /// Whether the given device id currently has a live BLE connection, per
+  /// flutter_blue_plus's own global connection-state tracking (works even
+  /// across separate [Obd2Client] instances).
+  static bool isDeviceConnected(String deviceId) {
+    return fbp.BluetoothDevice.fromId(deviceId).isConnected;
+  }
+
+  /// Live connected/disconnected state for the given device id, seeded with
+  /// the current state. Works across separate [Obd2Client] instances since
+  /// it reads flutter_blue_plus's own global tracking.
+  static Stream<bool> deviceConnectedStream(String deviceId) {
+    return fbp.BluetoothDevice.fromId(deviceId)
+        .connectionState
+        .map((state) => state == fbp.BluetoothConnectionState.connected);
+  }
+
+  /// Reads the vehicle's VIN over the connected OBD-II adapter using the
+  /// standard ELM327 AT-command init sequence followed by a Mode 09 PID 02
+  /// (VIN) request. Returns null if the response couldn't be parsed.
+  Future<String?> readVin({
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+  }) {
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: (sendCommand) async {
+        final response = await sendCommand('0902');
+        return parseVinResponse(response);
+      },
+    );
+  }
+
+  /// Reads the vehicle's odometer mileage (in kilometers) over the connected
+  /// OBD-II adapter, using the standard ELM327 AT-command init sequence
+  /// followed by a Mode 01 PID A6 (Odometer) request. Returns null if the
+  /// response couldn't be parsed — note PID A6 is only supported by newer
+  /// vehicles (SAE J1979-2 / WWH-OBD), so older vehicles will always return
+  /// null here.
+  Future<double?> readMileageKm({
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+  }) {
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: (sendCommand) async {
+        final response = await sendCommand('01A6');
+        return parseMileageResponse(response);
+      },
+    );
+  }
+
+  /// Reads the set of Mode 01 PIDs the vehicle's ECU supports, by querying
+  /// PID 00 and then following its continuation bit (PID 0x20, 0x40, 0x60,
+  /// ...) into further banks until either a bank reports no continuation or
+  /// a bank's query fails to parse.
+  Future<Set<int>> readSupportedPids({
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+  }) {
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: _readSupportedPids,
+    );
+  }
+
+  /// Reads every registered [mode01Pids] entry the ECU reports as supported
+  /// (per [readSupportedPids]), in a single connection session.
+  Future<List<ObdReading>> readAllSupportedData({
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+  }) {
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: (sendCommand) async {
+        final supported = await _readSupportedPids(sendCommand);
+        final readings = <ObdReading>[];
+        for (final def in mode01Pids.values) {
+          if (!supported.contains(def.pid)) continue;
+          final response = await sendCommand(
+              '01${def.pid.toRadixString(16).padLeft(2, '0').toUpperCase()}');
+          final reading = parsePidResponse(response, def);
+          if (reading != null) readings.add(reading);
+        }
+        return readings;
+      },
+    );
+  }
+
+  /// Reads a single registered [mode01Pids] entry. Throws [ArgumentError]
+  /// if [pid] has no registered decoder.
+  Future<ObdReading?> readPid(
+    int pid, {
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+  }) {
+    final def = mode01Pids[pid];
+    if (def == null) {
+      throw ArgumentError(
+          'No decoder registered for PID 0x${pid.toRadixString(16).toUpperCase()}');
+    }
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: (sendCommand) async {
+        final response = await sendCommand(
+            '01${pid.toRadixString(16).padLeft(2, '0').toUpperCase()}');
+        return parsePidResponse(response, def);
+      },
+    );
+  }
+
+  /// Reads a Mode 01 PID with no registered decoder, returning its raw data
+  /// bytes (the bytes after the `41 <pid>` response header) — useful for
+  /// identifying what an unregistered PID reports before adding a
+  /// [PidDefinition] for it. Returns an empty list if the response couldn't
+  /// be parsed (e.g. the PID isn't actually supported despite appearing in
+  /// [readSupportedPids]'s bitmask).
+  Future<List<int>> readPidRaw(
+    int pid, {
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+  }) {
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: (sendCommand) async {
+        final response = await sendCommand(
+            '01${pid.toRadixString(16).padLeft(2, '0').toUpperCase()}');
+        final hexBytes = _parseHexBytes(response);
+        final headerIndex = findSupportedPidsHeader(hexBytes, pid);
+        if (headerIndex == -1) return <int>[];
+        return hexBytes.sublist(headerIndex + 2);
+      },
+    );
+  }
+
+  /// Polls a single registered [mode01Pids] entry on [interval], emitting a
+  /// new [ObdReading] (or null if unparseable) each time it's read. There's
+  /// no native push/subscribe mechanism in OBD-II/ELM327 — this is polling
+  /// under the hood, exposed as a stream for convenience. Cancelling the
+  /// subscription stops polling; if a poll fails (e.g. the adapter
+  /// disconnects), the stream emits that error and closes rather than
+  /// continuing to poll a dead connection. Throws [ArgumentError] if [pid]
+  /// has no registered decoder.
+  Stream<ObdReading?> watchPid(
+    int pid, {
+    String? deviceId,
+    Duration interval = const Duration(seconds: 1),
+    Duration timeout = const Duration(seconds: 15),
+  }) {
+    if (!mode01Pids.containsKey(pid)) {
+      throw ArgumentError(
+          'No decoder registered for PID 0x${pid.toRadixString(16).toUpperCase()}');
+    }
+
+    late StreamController<ObdReading?> controller;
+    Timer? timer;
+
+    Future<void> poll() async {
+      try {
+        final reading = await readPid(pid, deviceId: deviceId, timeout: timeout);
+        if (!controller.isClosed) controller.add(reading);
+      } catch (e, st) {
+        timer?.cancel();
+        if (!controller.isClosed) {
+          controller.addError(e, st);
+          await controller.close();
+        }
+      }
+    }
+
+    controller = StreamController<ObdReading?>.broadcast(
+      onListen: () {
+        poll();
+        timer = Timer.periodic(interval, (_) => poll());
+      },
+      onCancel: () => timer?.cancel(),
+    );
+    return controller.stream;
+  }
+
+  Future<Set<int>> _readSupportedPids(
+      Future<String> Function(String cmd) sendCommand) async {
+    final supported = <int>{};
+    var basePid = 0x00;
+    while (true) {
+      final cmd = '01${basePid.toRadixString(16).padLeft(2, '0').toUpperCase()}';
+      // Retry a bank once before giving up on it — a single garbled/dropped
+      // BLE notification can otherwise cut the walk short and silently
+      // under-report supported PIDs on an otherwise-fine adapter.
+      var bank = parseSupportedPidsResponse(await sendCommand(cmd), basePid);
+      bank ??= parseSupportedPidsResponse(await sendCommand(cmd), basePid);
+      if (bank == null) break;
+      supported.addAll(bank);
+      final nextBasePid = basePid + 0x20;
+      if (!bank.contains(nextBasePid)) break;
+      basePid = nextBasePid;
+    }
+    return supported;
+  }
+
+  /// Runs [action] against the ELM327 session for the given device,
+  /// establishing that session (discovering characteristics, enabling
+  /// notifications, and running the AT init sequence) on first use and
+  /// reusing it for subsequent calls against the same device — rebuilding
+  /// it, including the full adapter reset, on every call is slow and, on
+  /// real BLE clones, unreliable when calls happen in quick succession.
+  Future<T> _withElmSession<T>({
+    required String? deviceId,
+    required Duration timeout,
+    required Future<T> Function(Future<String> Function(String cmd) sendCommand) action,
+  }) async {
+    final bleDevice = _device ??
+        (deviceId != null ? fbp.BluetoothDevice.fromId(deviceId) : null);
+    if (bleDevice == null || !bleDevice.isConnected) {
+      throw StateError('No connected OBD-II adapter');
+    }
+
+    if (_sendCommand == null || _sessionDevice?.remoteId != bleDevice.remoteId) {
+      await _closeSession();
+      await _openSession(bleDevice, timeout);
+      _sessionDevice = bleDevice;
+    }
+
+    return action(_sendCommand!);
+  }
+
+  Future<void> _openSession(fbp.BluetoothDevice bleDevice, Duration timeout) async {
+    final services = await bleDevice.discoverServices();
+    fbp.BluetoothCharacteristic? writeChar;
+    fbp.BluetoothCharacteristic? notifyChar;
+
+    // Prefer a single service that exposes both a write and a notify
+    // characteristic — BLE UART bridges (used by virtually all ELM327 BLE
+    // clones) group their TX/RX characteristics together in one custom
+    // service, and picking mismatched characteristics from unrelated
+    // services results in writes that silently never reach the adapter.
+    for (final service in services) {
+      fbp.BluetoothCharacteristic? serviceWriteChar;
+      fbp.BluetoothCharacteristic? serviceNotifyChar;
+      for (final c in service.characteristics) {
+        if (c.properties.write || c.properties.writeWithoutResponse) {
+          serviceWriteChar ??= c;
+        }
+        if (c.properties.notify || c.properties.indicate) {
+          serviceNotifyChar ??= c;
+        }
+      }
+      if (serviceWriteChar != null && serviceNotifyChar != null) {
+        writeChar = serviceWriteChar;
+        notifyChar = serviceNotifyChar;
+        break;
+      }
+      writeChar ??= serviceWriteChar;
+      notifyChar ??= serviceNotifyChar;
+    }
+    if (writeChar == null || notifyChar == null) {
+      throw StateError('Adapter does not expose a usable serial characteristic');
+    }
+    final writeWithoutResponse =
+        !writeChar.properties.write && writeChar.properties.writeWithoutResponse;
+
+    await notifyChar.setNotifyValue(true);
+    // Give the adapter's BLE stack a moment to settle after enabling
+    // notifications — some ELM327 BLE clones drop the very first write if
+    // it lands immediately after the notify-enable handshake.
+    await Future.delayed(const Duration(milliseconds: 300));
+    final buffer = StringBuffer();
+    final responseController = StreamController<String>.broadcast();
+    final sub = notifyChar.lastValueStream.listen((bytes) {
+      buffer.write(String.fromCharCodes(bytes));
+      if (buffer.toString().contains('>')) {
+        responseController.add(buffer.toString());
+        buffer.clear();
+      }
+    });
+
+    Future<String> sendCommandUnlocked(String cmd) async {
+      final responseFuture = responseController.stream.first.timeout(_commandTimeout);
+      await writeChar!.write(
+        '$cmd\r'.codeUnits,
+        withoutResponse: writeWithoutResponse,
+      );
+      return responseFuture;
+    }
+
+    Future<String> sendCommand(String cmd) {
+      final previous = _lock;
+      final completer = Completer<void>();
+      _lock = completer.future;
+      return previous.then((_) async {
+        try {
+          return await sendCommandUnlocked(cmd);
+        } finally {
+          completer.complete();
+        }
+      });
+    }
+
+    _notifySub = sub;
+    _responseController = responseController;
+    _sendCommand = sendCommand;
+    _commandTimeout = timeout;
+
+    // ATWS (warm start) rather than ATZ (full reset) — ATZ power-cycles the
+    // ELM327 chip, which on many BLE clones drops the BLE connection itself
+    // mid-init, causing every subsequent command to time out. This only
+    // needs to run once per BLE connection, not before every command.
+    for (final cmd in ['ATWS', 'ATE0', 'ATL0', 'ATSP0']) {
+      await sendCommand(cmd);
+    }
+  }
+
+  /// Parses a (possibly multi-line) Mode 09 PID 02 response into a 17-char
+  /// VIN. Strips the echoed command, prompt, and ISO-TP frame/PID headers,
+  /// then converts the remaining hex byte pairs to ASCII.
+  @visibleForTesting
+  String? parseVinResponse(String raw) {
+    final hexBytes = _parseHexBytes(raw);
+    // Drop ISO-TP line-count bytes and the 49 02 01 response header,
+    // keeping only the ASCII VIN payload bytes.
+    final headerIndex = findVinHeader(hexBytes);
+    if (headerIndex == -1) return null;
+    final vinBytes = hexBytes.sublist(headerIndex + 3);
+    final vin = String.fromCharCodes(
+      vinBytes.where((b) => b >= 0x20 && b <= 0x7e),
+    );
+    return vin.length >= 17 ? vin.substring(vin.length - 17) : null;
+  }
+
+  @visibleForTesting
+  int findVinHeader(List<int> bytes) {
+    for (var i = 0; i < bytes.length - 2; i++) {
+      if (bytes[i] == 0x49 && bytes[i + 1] == 0x02 && bytes[i + 2] == 0x01) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /// Parses a Mode 01 PID A6 (Odometer) response into kilometers. The
+  /// response header is `41 A6` followed by 4 data bytes forming a 32-bit
+  /// big-endian value with a resolution of 0.1 km per SAE J1979-2. Returns
+  /// null if the header or 4 data bytes aren't present.
+  @visibleForTesting
+  double? parseMileageResponse(String raw) {
+    final hexBytes = _parseHexBytes(raw);
+    final headerIndex = findMileageHeader(hexBytes);
+    if (headerIndex == -1) return null;
+    final dataStart = headerIndex + 2;
+    if (dataStart + 4 > hexBytes.length) return null;
+    final value = (hexBytes[dataStart] << 24) |
+        (hexBytes[dataStart + 1] << 16) |
+        (hexBytes[dataStart + 2] << 8) |
+        hexBytes[dataStart + 3];
+    return value * 0.1;
+  }
+
+  @visibleForTesting
+  int findMileageHeader(List<int> bytes) {
+    for (var i = 0; i < bytes.length - 1; i++) {
+      if (bytes[i] == 0x41 && bytes[i + 1] == 0xA6) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /// Parses a Mode 01 PID `basePid` (00/20/40/60/...) supported-PIDs
+  /// response — header `41 <basePid>` followed by a 4-byte bitmask, MSB
+  /// first, where bit N (counting from the top) indicates support for PID
+  /// `basePid + N + 1`. The top bit of the last byte therefore indicates
+  /// PID `basePid + 0x20` — the next bank's query PID — which is set when a
+  /// further bank of PIDs is available. Returns null if the header or 4
+  /// data bytes aren't present.
+  @visibleForTesting
+  Set<int>? parseSupportedPidsResponse(String raw, int basePid) {
+    final hexBytes = _parseHexBytes(raw);
+    final headerIndex = findSupportedPidsHeader(hexBytes, basePid);
+    if (headerIndex == -1) return null;
+    final dataStart = headerIndex + 2;
+    if (dataStart + 4 > hexBytes.length) return null;
+    final bitmask = (hexBytes[dataStart] << 24) |
+        (hexBytes[dataStart + 1] << 16) |
+        (hexBytes[dataStart + 2] << 8) |
+        hexBytes[dataStart + 3];
+    final supported = <int>{};
+    for (var bit = 0; bit < 32; bit++) {
+      if ((bitmask & (1 << (31 - bit))) != 0) {
+        supported.add(basePid + bit + 1);
+      }
+    }
+    return supported;
+  }
+
+  /// Parses a response to a registered [PidDefinition] into an [ObdReading].
+  /// Returns null if the `41 <pid>` header or its data bytes aren't present.
+  @visibleForTesting
+  ObdReading? parsePidResponse(String raw, PidDefinition def) {
+    final hexBytes = _parseHexBytes(raw);
+    final headerIndex = findSupportedPidsHeader(hexBytes, def.pid);
+    if (headerIndex == -1) return null;
+    final dataStart = headerIndex + 2;
+    if (dataStart + def.dataBytes > hexBytes.length) return null;
+    final data = hexBytes.sublist(dataStart, dataStart + def.dataBytes);
+    return ObdReading(
+      pid: def.pid,
+      name: def.name,
+      value: def.decode(data),
+      unit: def.unit,
+    );
+  }
+
+  @visibleForTesting
+  int findSupportedPidsHeader(List<int> bytes, int basePid) {
+    for (var i = 0; i < bytes.length - 1; i++) {
+      if (bytes[i] == 0x41 && bytes[i + 1] == basePid) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  List<int> _parseHexBytes(String raw) {
+    final hexBytes = <int>[];
+    for (final line in raw.split(RegExp(r'[\r\n]'))) {
+      final tokens = line
+          .trim()
+          .split(RegExp(r'\s+'))
+          .where((t) => RegExp(r'^[0-9A-Fa-f]{2}$').hasMatch(t));
+      for (final token in tokens) {
+        hexBytes.add(int.parse(token, radix: 16));
+      }
+    }
+    return hexBytes;
+  }
+
+  void dispose() {
+    _connectionStateController.close();
+  }
+}
