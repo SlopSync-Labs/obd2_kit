@@ -1,6 +1,6 @@
 name: obd2_kit
 description: A minimal, dependency-light OBD-II BLE library for ELM327-compatible adapters — BLE transport, ELM327 init, and VIN retrieval.
-version: 0.2.0
+version: 0.2.0-dev
 publish_to: "none"
 
 environment:
