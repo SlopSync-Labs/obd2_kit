@@ -1,4 +1,4 @@
-## Unreleased (planned 0.2.0)
+## 0.2.0-dev (not released)
 
 * Added `Obd2Client.sendRaw(cmd, timeout:)` for raw ELM327 command lines,
   with a per-command timeout that throws `ObdTimeout`.
