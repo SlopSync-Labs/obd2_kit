@@ -4,6 +4,12 @@
   (`P`/`C`/`B`/`U` codes in SAE J2012 form) and `decodeDtcPairs`, which skips
   `00 00` padding. Reply parsing handles CAN (ISO-TP), KWP and headers-off
   replies. No mode method is public yet.
+* Added `Obd2Client.readStoredDtcs()` (Mode 03, issue #2). It returns the
+  stored codes from every responding module, each code once. An empty list
+  means no codes. It throws `StateError` if the vehicle is not reached or the
+  adapter rejects the command, so "could not read" is not "no codes". A CAN
+  reply is read with a count byte, which is not yet checked on a CAN vehicle.
+  The example app has a "Read stored DTCs" card.
 * Added `AdapterProfile.parse(json)` (issue #14). It returns a `ProfileCheck`
   with the profile or a list of `ProfileProblem`s, each with a field path. It
   never throws. It checks the size (64 KB), the JSON syntax, the schema

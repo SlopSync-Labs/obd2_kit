@@ -6,6 +6,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart' as fbp;
 import 'obd_adapter_filter.dart';
 import 'obd_adapter_profile.dart';
 import 'obd_device.dart';
+import 'obd_dtc.dart';
 import 'obd_isotp.dart';
 import 'obd_mode.dart';
 import 'obd_pid.dart';
@@ -423,6 +424,101 @@ class Obd2Client {
         }
       },
     );
+  }
+
+  /// Reads the stored (confirmed) diagnostic trouble codes, Mode 03.
+  ///
+  /// Returns the codes from every module that answers, in the order they
+  /// arrive. A code reported by more than one module is listed once, so the
+  /// result does not say which module reported it. An empty list means no
+  /// module reported a code (`NO DATA`, or only `00 00` padding).
+  ///
+  /// Headers are switched on for the read, so CAN replies are split by module.
+  /// A CAN reply is read with a DTC count byte after the mode byte (ISO
+  /// 15765-4). KWP and headers-off replies are read without one. The count
+  /// byte is not yet checked on a CAN vehicle.
+  ///
+  /// Throws [StateError] if the adapter rejects the command (`?`), or if the
+  /// vehicle is not reached (`UNABLE TO CONNECT`) after [attempts] tries. This
+  /// is a throw, not an empty list, so "could not read" is never reported as
+  /// "no codes". A timeout is not retried. [onAttempt] is called with each try
+  /// number, starting at 1.
+  Future<List<Dtc>> readStoredDtcs({
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+    int attempts = defaultAttempts,
+    Duration retryDelay = defaultRetryDelay,
+    OnAttempt? onAttempt,
+  }) {
+    assert(attempts >= 1);
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: (send) async {
+        final replies = await _requestMode(
+          send,
+          '03',
+          responseMode: 0x43,
+          attempts: attempts,
+          retryDelay: retryDelay,
+          onAttempt: onAttempt,
+        );
+        return _dtcsFromReplies(replies);
+      },
+    );
+  }
+
+  /// Sends one mode request with headers on and returns the replies for the
+  /// responding modules. Sets `ATH1` and `ATS1` for the request and restores
+  /// the caller's modes afterwards (best effort), as [readVin] does.
+  ///
+  /// `UNABLE TO CONNECT` is retried, up to [attempts] tries, with the pause
+  /// from [retryPause]. `NO DATA` is an answer, not an error, so it is not
+  /// retried.
+  Future<List<ModeReply>> _requestMode(
+    Future<String> Function(String cmd, {Duration? timeout}) send,
+    String cmd, {
+    required int responseMode,
+    required int attempts,
+    required Duration retryDelay,
+    OnAttempt? onAttempt,
+  }) async {
+    await send('ATH1');
+    await send('ATS1');
+    try {
+      for (var n = 1;; n++) {
+        onAttempt?.call(n);
+        final response = await send(cmd);
+        if (response.contains('?')) {
+          throw StateError('Adapter rejected $cmd');
+        }
+        if (response.contains('UNABLE TO CONNECT')) {
+          if (n >= attempts) {
+            throw StateError(
+              'Vehicle not reached for $cmd: UNABLE TO CONNECT after $n tries',
+            );
+          }
+          await Future.delayed(retryPause(retryDelay, n));
+          continue;
+        }
+        return parseModeReplies(response, responseMode);
+      }
+    } finally {
+      await _restoreModes(send);
+    }
+  }
+
+  /// Decodes the DTCs in Mode 03 (or 07, 0A) replies, merging modules and
+  /// dropping repeats. A CAN reply (has a CAN ID) has a count byte after the
+  /// mode byte; KWP and headers-off replies do not.
+  List<Dtc> _dtcsFromReplies(List<ModeReply> replies) {
+    final codes = <Dtc>{};
+    for (final reply in replies) {
+      final start = reply.canId != null ? 2 : 1;
+      if (reply.bytes.length <= start) continue;
+      codes.addAll(decodeDtcPairs(reply.bytes.sublist(start)));
+    }
+    return codes.toList();
   }
 
   /// Checks whether a vehicle answers through the adapter, and which protocol
