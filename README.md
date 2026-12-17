@@ -161,3 +161,5 @@ function with a button to run it and see its result, useful for verifying
 a change against real hardware before consuming it from another app. It also
 has a raw command box for sending ELM327 commands directly. The commands it
 documents are listed in [`example/README.md`](example/README.md).
+
+A debug build of the example app can also be driven from a terminal: send commands, run functions, and watch every exchange live. See [Driving the app from a terminal](example/README.md#driving-the-app-from-a-terminal-debug-builds).
