@@ -2,40 +2,42 @@
 
 ## What this is
 A minimal, dependency-light Dart/Flutter library for OBD-II over BLE with
-ELM327-compatible adapters: BLE transport, ELM327 init, VIN (Mode 09), and
-Mode 01 PID data. `example/` is a Flutter app that exercises the library.
+ELM327-compatible adapters. It covers the BLE link, ELM327 init, VIN (Mode 09),
+Mode 01 PID data, stored/pending/permanent codes and related modes, battery
+voltage, adapter profiles, and opt-in online VIN decode. `example/` is a
+Flutter app that exercises the library.
 License: MIT. Public repo: https://github.com/SlopSync-Labs/obd2_kit
 
 ## Layout
-- `lib/obd2_kit.dart` — public entry point
-- `lib/src/obd_client.dart` — client, ELM327 init, header and response parsing
-- `lib/src/obd_device.dart` — BLE device handling
-- `lib/src/obd_pid.dart` — Mode 01 PID definitions and decoding
-- `lib/src/obd_isotp.dart` — ISO-TP (ISO 15765-2) reassembly for headers-on (`ATH1`) replies
-- `lib/src/obd_mode.dart` — OBD-II mode reply parsing (issue #2): `parseModeReplies` splits a reply into one `ModeReply` per module (CAN via ISO-TP, KWP, headers off). Pure Dart.
-- `lib/src/obd_dtc.dart` — `Dtc` model and `decodeDtcPairs` (issue #2, Modes 03/07/0A pairs). Exported from `lib/obd2_kit.dart`.
-- `test/obd_read_stored_dtcs_test.dart` — `readStoredDtcs` (Mode 03) and `readPendingDtcs` (Mode 07) against a scripted adapter, no hardware.
-- `lib/src/obd_freeze_frame.dart` — `FreezeFrame` model and decoder (Mode 02, issue #2). `readFreezeFrame` / `readFreezeFrameDtc` in `obd_client.dart`.
-- `lib/src/obd_o2_monitor.dart` — `O2MonitorResult` (Mode 05, raw bytes, not decoded).
-- `lib/src/obd_test_results.dart` — `TestResult` model and decoder (Mode 06, CAN). Raw values, pass/fail from raw limits.
-- `lib/src/obd_control.dart` — `ComponentControlResult` (Mode 08). Changes the vehicle: `controlComponent` needs `allowDangerous: true`.
-- `lib/src/obd_battery.dart` — `parseBatteryVoltage` (issue #22, `ATRV` reply to volts). Used by `Obd2Client.readBatteryVoltage()` in `obd_client.dart`; tests in `test/obd_battery_test.dart`.
-- `lib/src/obd_vin_decode.dart` — `decodeVinOnline` (issue #28, NHTSA vPIC, opt-in, sends only the VIN), `isLookupVin`, `VinDecode`, `VinDecodeException`. `dart:io` `HttpClient`, `fetch` injectable. Tests in `test/obd_vin_decode_test.dart`.
-- `lib/src/obd_retry.dart` — retry defaults (`attempts`, `retryDelay`), `retryPause`, `OnAttempt`
-- `test/obd_client_test.dart` — unit tests (no hardware needed)
-- `test/obd_readvin_modes_test.dart` — readVin and sendRaw against a fake ELM327 (`attachTestSession`), no hardware
-- `test/obd_connect_test.dart` — connect retry loop through `connectStepsForTest` (fake BLE link and set-up), no hardware
-- `lib/src/obd_adapter_profile.dart` — `AdapterProfile` (issue #11): BLE layout, identity, set-up replies, first `0100`. `toJson()` / `fromJson()` / `toText()`. Captured by `Obd2Client.captureProfile()` in `obd_client.dart`.
-- `test/obd_adapter_profile_test.dart` — captureProfile and output tests against a fake ELM327, no hardware
-- `test/adapter_profiles_test.dart` — checks every file in `adapter_profiles/` with `AdapterProfile.parse` (no errors), plus file name
-- `lib/src/obd_profile_validator.dart` — `AdapterProfile.parse` checks (issue #14): size, JSON syntax, schema version, field types with paths, UUID shapes, privacy (VIN, Bluetooth address, device UUID). Pure Dart, no Flutter imports.
-- `lib/src/obd_profile_filename.dart` — file name rule `<name>_<model>_<platform>_<timestamp>.json` (`adapterProfileFileName`, `isAdapterProfileFileName`, `profileFileNamePlatform`, `profileSlug`). Model from `STDI` only, left out when absent; timestamp UTC `YYYYMMDDTHHMMZ`. Tests in `test/obd_profile_filename_test.dart`.
-- `bin/check_profile.dart` — `dart run obd2_kit:check_profile <file>` for maintainers (OK, or problems and exit 1). Declared under `executables:` in `pubspec.yaml`.
-- `test/obd_profile_validator_test.dart` — validator tests (20), no hardware
-- `example/lib/profile_share.dart` — profile JSON text and the sharing check used by the Copy JSON button (`test/profile_share_test.dart` in `example/`)
-- `adapter_profiles/` — captured adapter profiles, one `<slug>.<platform>.json` per adapter (see its README). Included in the pub archive (Jason's decision; no `.pubignore` exists).
-- `example/` — Flutter demo app (`lib/main.dart`, `lib/nhtsa_service.dart`, `lib/settings.dart`, `lib/raw_commands.dart` for the raw box command reference; command docs in `example/README.md`)
-- `example/lib/debug_control.dart` — debug-only HTTP control server on `127.0.0.1:8765` (via `adb forward`), exchange log and SSE. Pure helpers are tested in `example/test/debug_control_test.dart`.
+Library (`lib/`):
+- `lib/obd2_kit.dart` — public entry point and exports.
+- `lib/src/obd_client.dart` — `Obd2Client`: connect, ELM327 init, requests, retries, VIN and PID parsing.
+- `lib/src/obd_device.dart` — `ObdDevice`.
+- `lib/src/obd_pid.dart` — Mode 01 PID registry and decoding.
+- `lib/src/obd_adapter_filter.dart` — scan filter by advertised name or OBD service.
+- `lib/src/obd_retry.dart` — retry defaults, `retryPause`, `OnAttempt`.
+- `lib/src/obd_isotp.dart` — ISO-TP reassembly for headers-on replies.
+- `lib/src/obd_mode.dart` — splits a reply into one `ModeReply` per module (CAN, KWP, headers off).
+- `lib/src/obd_dtc.dart` — `Dtc` and `decodeDtcPairs` (Modes 03, 07, 0A).
+- `lib/src/obd_freeze_frame.dart` — `FreezeFrame` (Mode 02).
+- `lib/src/obd_o2_monitor.dart` — `O2MonitorResult` (Mode 05, raw bytes).
+- `lib/src/obd_test_results.dart` — `TestResult` (Mode 06, raw values, pass/fail from raw limits).
+- `lib/src/obd_control.dart` — `ComponentControlResult` (Mode 08, changes the vehicle).
+- `lib/src/obd_vehicle_check.dart` — `checkVehicle`, `VehicleState`, `VehicleCheck`.
+- `lib/src/obd_battery.dart` — `parseBatteryVoltage` (`ATRV`).
+- `lib/src/obd_vin_decode.dart` — `decodeVinOnline` (sends only the VIN to NHTSA).
+- `lib/src/obd_adapter_profile.dart` — `AdapterProfile`, `toJson` / `fromJson` / `toText`.
+- `lib/src/obd_profile_validator.dart` — `AdapterProfile.parse` checks. Pure Dart.
+- `lib/src/obd_profile_filename.dart` — profile file name rule.
+
+Other:
+- `README.md` — pub.dev landing page. Method details belong in dartdoc.
+- `doc/connection.md` — retries, defaults, `connect` stages, `readVin` and `checkVehicle` behaviour.
+- `bin/check_profile.dart` — `dart run obd2_kit:check_profile <file>`. Declared under `executables:` in `pubspec.yaml`.
+- `adapter_profiles/` — captured profiles, one `<name>_<model>_<platform>_<timestamp>.json` each. See its README and Open decisions.
+- `test/` — library tests, no hardware. Fake adapters: `attachTestSession` (commands) and `connectStepsForTest` (connect steps).
+- `example/` — Flutter tester app. `lib/main.dart` (home, function cards, raw box), `lib/raw_commands.dart` (raw command reference), `lib/profile_screen.dart`, `lib/profile_share.dart`, `lib/settings.dart`, `lib/nhtsa_service.dart`. Command docs in `example/README.md`. Tests in `example/test/`.
+- `example/lib/debug_control.dart` — debug-only HTTP control server on `127.0.0.1:8765` (via `adb forward`). Refuses `ATZ`, Mode 04 and `controlComponent` unless `allowDangerous` is set. Pure helpers tested in `example/test/debug_control_test.dart`.
 
 ## Commands
 - Library tests: `flutter test` (from repo root)
@@ -46,24 +48,37 @@ License: MIT. Public repo: https://github.com/SlopSync-Labs/obd2_kit
 - Keep the library dependency-light. Add a dependency only with a clear reason.
 - Commits: no `Co-Authored-By` trailer (per Jason's global rule).
 - Default branch is `main`. Merges into `main` need Jason's OK.
+- `CHANGELOG.md` changes only at release time, never on a feature branch. Feature PRs leave it alone. The release entry is written from the merged work when the release is cut.
+- Docs: the README is the landing page. Per-method details go in dartdoc. Retry and timing rules go in `doc/connection.md`.
+- Current state holds only facts that are true now. History goes in the running log, which is kept in date order.
 
 ## Current state
-- Repo published as public on GitHub, MIT licensed, default branch `main`.
-- Example Android build: Gradle 9.3.1 and AGP 9.1.1 (Flutter 3.50.3 minimums are Gradle 9.3.1 and AGP 9.1.1).
-- Known: Flutter warns Gradle 9.3.1 will soon be unsupported and recommends 9.5.0 or newer. Not yet upgraded.
-- Known: `flutter analyze` reports 3 info-level deprecation notes (the 2 in `lib/` plus 1 in `lib/raw_commands.dart`) for `package:flutter/material.dart` in `example/lib/`.
-- `example/pubspec.lock` is committed (app, so pinned versions are kept). The root `pubspec.lock` stays ignored (package).
-- Issue #2 (remaining OBD-II modes): all eight modes are on `release/0.2.0` (PRs #20, #21, #23, #25, #26, #27, #29, #30, #31). Mode 03 `readStoredDtcs`, 07 `readPendingDtcs`, 0A `readPermanentDtcs`, 04 `clearDtcs` (confirm), 02 `readFreezeFrame`, 05 `readO2MonitorResults` (raw), 06 `readTestResults`, 08 `controlComponent` (allowDangerous). Debug-only routes and cards in the example app. Scope notes updated in README and CLAUDE.md. Not on hardware. Issue #2 closed on 2026-12-17 (merged into `release/0.2.0`; it reaches `main` with the release merge).
-- Tests: 256 library tests and 18 example tests passing on `release/0.2.0` (after issue #22, `readBatteryVoltage`, on top of the 242 from the modes work). Analyze: only the known deprecation notes, now 4 (the 3 above plus 1 in `example/lib/profile_screen.dart`, same `material.dart` note).
-- Adapter profile screen (`example/lib/profile_screen.dart`, merged via PR #13): reached from the home page menu (the app bar menu button: "Adapter profile", enabled when connected, and "Settings"; `_HomeMenuItem` in `example/lib/main.dart`). Go calls `captureProfile(deviceId)` and shows `toText()`. Submit is greyed out until submission is built. Debug APK builds. Not yet run on the Pixel.
-- Issue #11 (adapter profile, merged into `release/0.2.0` as PR #12 `45eb2dc`; issue closed):  `Obd2Client.captureProfile({deviceId})` returns `AdapterProfile`. Sends only `ATI`, `AT@1`, `ATRV`, `STDI`, `STI`. Set-up replies and first `0100` (outcome class and ms, no PID bytes) are recorded as the session opens. Device ID is not stored (advertised name kept only if it differs from the ID). Not run on hardware. `adapter_profiles/` store added with its check test, empty except its README. The store folder ships in the pub archive (Jason's decision).
-- Issue #28 (online VIN decode): `decodeVinOnline(vin)` in `lib/src/obd_vin_decode.dart`, exported from `lib/obd2_kit.dart`. Opt-in; nothing calls it, `readVin` does not. Sends only the VIN to NHTSA. Not run against the live API. Merged into `release/0.2.0` via PR #35 (merge `81849f5`). Not on `main`.
-- Issue #8 (retries): `checkVehicle`, `readVin` and `connect` retry on their own (`attempts` default 5, `retryDelay` times the failed try number, `onAttempt` callback). Merged into `release/0.2.0` via PR #9 (merge `15502ba`), issue #8 closed. Not on `main` yet. Not run on the car: the retry path has not been exercised on hardware. `connect()` now also runs the ELM327 init. `connect` throws `ObdConnectError` with a stage (`link` or `setup`) after the last try. Helper in `lib/src/obd_retry.dart`.
-- `checkVehicle()` (issue #5, merged into `release/0.2.0` via PR #7, merge commit `c114147`; issue closed; not yet on `main`): sends `0100` then `ATDPN`, returns `VehicleCheck` (`VehicleState` + protocol). Order is fixed because `ATDPN` before any request reports `A0`. After a `0100` timeout the protocol is null and `ATDPN` is not sent, so a late prompt cannot be read as its reply. Classifier and tests in `lib/src/obd_vehicle_check.dart` and `test/obd_vehicle_check_test.dart`. Not yet run on the car with the final code.
-- VIN parsing: multi-line replies repeat the `49 02 <frame no.>` header on every line. `parseVinResponse` now strips it from each line (it previously stripped only the first, so the repeated `49` leaked in as `I`). Checked against the reply captured from a real adapter (decodes to `YS3ED55E300000000`, confirmed by Jason); the car's replies were confirmed in the phone log, and the on-screen VIN has not been explicitly confirmed.
-- VIN read sets `ATH1` and `ATS1` for the read, retries `0902` once on `UNABLE TO CONNECT`, then restores the modes `sendRaw` last set (tracked in `_headersOn`/`_spacesOn`; defaults headers off, spaces on). Restore is best effort. Whole operations are serialized through `_runExclusive`. `sendRaw` output is unchanged. Headers-on replies go through `reassembleIsoTp`. Modules reporting different VINs return null. KWP and headers-off replies use the legacy path.
-- Example debug control server (`example/lib/debug_control.dart`, debug builds only) lets a terminal send raw commands, run functions and watch exchanges live over `adb forward tcp:8765`. Refuses `ATZ` and Mode 04 unless `allowDangerous` is set. Not yet run on the Pixel.
-- `example/lib/main.dart` logs every exchange with `debugPrint` (`OBD "cmd" -> "reply"`) for debugging. Remove or keep before merging.
+
+### Release 0.2.0
+- `release/0.2.0` has all of the work listed in the running log. None of it is on `main`.
+- Merging to `main` and tagging `v0.2.0` need Jason's OK.
+- Dev tag `v0.2.0-dev` is at `a65a67b` (PR #19). It is behind `release/0.2.0` and has not moved since.
+- Issues closed by hand on `release/0.2.0`, since GitHub closes only on `main`: #2, #3, #5, #8, #11, #14, #22, #28. Issue #33 stays open until `main`.
+- `CHANGELOG.md` still has the per-feature `## 0.2.0-dev (not released)` section, written before the release-time rule. At release it is replaced by one `0.2.0` entry from the merged work.
+
+### Verification status
+- Checked on hardware (Pixel, VEEPEAK adapter, KWP car): connect and `ATRV`, the VIN read with its retry, the car-on connect, Copy JSON, Save to file, and the landscape layout.
+- Not yet on hardware: the `connect` retry path (it has only run on the first try) and the `checkVehicle` retry; Modes 02–08 and 0A, checked against fake adapters only; `decodeVinOnline` against the live NHTSA API. `readVin`'s retry was seen on the Pixel (12-16).
+- Not yet confirmed: the on-screen VIN. The parsed VIN was checked against the phone log. The CAN reply count byte in Mode 03 is unverified on a CAN car. Mode 05 layout was not checked against a spec.
+- Known: `/connect` on the debug server can report `connecting` for a moment after success (the state is read from an async stream).
+- Known, unexplained: once, a failed `readVin` on the Pixel did not restore headers off (`ATH0`). It has not recurred.
+
+### Analyze and build
+- `flutter analyze` shows 4 info-level deprecation notes, all `package:flutter/material.dart` in `example/lib/`. Anything else is new.
+- Example Android build: Gradle 9.3.1 and AGP 9.1.1, the Flutter 3.50.3 minimums. Flutter warns Gradle 9.3.1 will soon be unsupported and recommends 9.5.0 or newer. Not yet upgraded.
+- `example/pubspec.lock` is committed (app). The root `pubspec.lock` stays ignored (package).
+- `example/lib/main.dart` logs every exchange with `debugPrint` (`OBD "cmd" -> "reply"`). Remove or keep before merging to `main`.
+
+### Open decisions
+- Merge `release/0.2.0` into `main` and tag `v0.2.0`. Needs Jason's OK.
+- `adapter_profiles/README.md` says the folder is not part of the published package. The running log records Jason's decision that it ships in the pub archive, and there is no `.pubignore`, so it does ship. One of these needs to change.
+- Whether the `debugPrint` exchange log stays in `example/lib/main.dart`.
+- Whether to upgrade Gradle to 9.5.0 or newer.
 
 ## Running log
 - 2026-12-15: Initial commit (`obd2_kit` library and example app) pushed to `SlopSync-Labs/obd2_kit`. Gradle and AGP bumped to meet Flutter minimums. Added `/build/` ignore to `example/android/.gitignore`. Branch renamed `master` → `main`.
@@ -91,8 +106,6 @@ License: MIT. Public repo: https://github.com/SlopSync-Labs/obd2_kit
 - 2026-12-16 (car on, connect test): disconnected, then connected through the debug server with the car running. Connect succeeded on the first try. `0100` returned `41 00 BE 3F B8 10` on the first request, and `ATDPN` gave `A3`, so no retry was needed. This is a car-on check of connect, not of the retry path.
 - 2026-12-16 (adapter profile screen): branch `feature/capture-profile-screen` off `release/0.2.0` (after PR #12). Adds the example profile screen (Go, result text, greyed-out Submit) and the app bar menu (Adapter profile, Settings). Analyze 4 known notes, example tests pass, debug APK builds. PR #13 merged into `release/0.2.0` as `2d90112`. Not on hardware.
 - 2026-12-16 (dev tag): `v0.2.0-dev` moved from `4f53aad` to `2d90112` (current `release/0.2.0` head) and pushed. Earlier denial resolved on Jason's direct request.
-- 2026-12-17 (PR #17 merged): profile file names and Save to file merged into `release/0.2.0` as `aa638ce` (merge commit, `feature/profile-save-file`). Save to file checked on the Pixel by Jason. Dev tag `v0.2.0-dev` moved from `ce4cd89` to `aa638ce`. Not on `main`; merging to `main` and tagging `v0.2.0` still need Jason's OK.
-- 2026-12-17 (profile file names and Save to file): branch `feature/profile-save-file` off `release/0.2.0`. File names are `<name>_<model>_<platform>_<timestamp>.json`; the model comes only from `STDI` and is left out when absent, so the tester types nothing. The timestamp is UTC `YYYYMMDDTHHMMZ` and is the last part. The profile screen gets a Save to file button (`file_picker` 13.6.3 added, builds with the current AGP and Gradle). Save runs the same privacy check as Copy. 158 library tests and 11 example tests pass, analyze shows only the 4 known notes, debug APK builds. Checked on the Pixel by Jason.
 - 2026-12-16 (PR #15 merged): issue #14 work, Copy JSON and the connect row fix merged into `release/0.2.0` as `eb9cedb` (merge commit, `feature/validate-profile`). Issue #14 closed by hand (`Refs #14` in PR; GitHub closes only on `main`). Copy JSON checked on the Pixel by Jason. Dev tag `v0.2.0-dev` moved from `6d5c4c0` to the docs commit that records this (`release/0.2.0` head). Not on `main`; merging to `main` and tagging `v0.2.0` still need Jason's OK.
 - 2026-12-16 (issue #14, profile validation): branch `feature/validate-profile` off `release/0.2.0`. Adds `AdapterProfile.parse` (returns `ProfileCheck`, never throws), with path-specific errors and privacy checks, unknown fields as notes, a 64 KB limit, and `bin/check_profile.dart`. The CLI needs Flutter's bundled Dart (3.14) because the system `dart` is 3.11 and the pubspec needs ^3.12.2. 138 library tests pass. Analyze shows only the 4 known notes. Not committed, not on `main`; the tech3 #17 consumer is not changed.
 - 2026-12-16 (profile Copy JSON): `example/lib/profile_share.dart` (`profileJsonText`, `checkForSharing`) and a Copy JSON button on `example/lib/profile_screen.dart`. The screen still shows `toText()`. Copy runs the #14 check on the JSON and refuses to copy on errors, listing them. Example tests 11 pass, analyze 4 known notes, debug APK builds. Not run on the Pixel yet. Same branch, not committed.
@@ -100,6 +113,8 @@ License: MIT. Public repo: https://github.com/SlopSync-Labs/obd2_kit
 - 2026-12-16 (issue #11 merge): PR #12 (`captureProfile` and the `adapter_profiles/` store, `Closes`-less since it targets `release/0.2.0`) merged into `release/0.2.0` as `45eb2dc`. Jason decided `adapter_profiles/` ships in the pub archive. Dev tag `v0.2.0-dev` still points at `079c2d7` on the remote: the push to move it to `45eb2dc` was denied by the permission classifier and is still to do. Issue #11 still open, not closed by hand.
 - 2026-12-16 (issue #11, adapter profile): branch `feature/adapter-profile` off `release/0.2.0`. `captureProfile` and the profile model added; 21 new library tests (118 pass); analyze shows only the 3 known notes. `adapter_profiles/` folder with README and a check test created. Not committed, not on hardware. Capture of the VEEPEAK into `adapter_profiles/` is a follow-up on the Pixel.
 - 2026-12-16 (release merge): PR #9 (issue #8 retries) merged into `release/0.2.0` as `15502ba`. PR #10 (debug control server and retries in the example Connect) merged as `d146de3`. Issue #8 closed by hand, since the PRs target `release/0.2.0` and GitHub only auto-closes on `main`. Dev tag `v0.2.0-dev` moved to the new release head and pushed. Merging `release/0.2.0` into `main` and tagging `v0.2.0` still need Jason's OK.
+- 2026-12-17 (PR #17 merged): profile file names and Save to file merged into `release/0.2.0` as `aa638ce` (merge commit, `feature/profile-save-file`). Save to file checked on the Pixel by Jason. Dev tag `v0.2.0-dev` moved from `ce4cd89` to `aa638ce`. Not on `main`; merging to `main` and tagging `v0.2.0` still need Jason's OK.
+- 2026-12-17 (profile file names and Save to file): branch `feature/profile-save-file` off `release/0.2.0`. File names are `<name>_<model>_<platform>_<timestamp>.json`; the model comes only from `STDI` and is left out when absent, so the tester types nothing. The timestamp is UTC `YYYYMMDDTHHMMZ` and is the last part. The profile screen gets a Save to file button (`file_picker` 13.6.3 added, builds with the current AGP and Gradle). Save runs the same privacy check as Copy. 158 library tests and 11 example tests pass, analyze shows only the 4 known notes, debug APK builds. Checked on the Pixel by Jason.
 - 2026-12-17 (issue #2, modes foundation): branch `feature/modes-foundation` off `release/0.2.0`. Adds `lib/src/obd_mode.dart` (reply parser for CAN, KWP and headers-off), `lib/src/obd_dtc.dart` (`Dtc`, `decodeDtcPairs`). Library tests 180 pass, analyze shows only the 4 known notes. The client request helper is deferred to the Mode 03 branch, its first caller. Not on hardware.
 - 2026-12-17 (issue #2, Mode 03): branch `feature/mode-03-stored-dtcs` off `release/0.2.0`. Adds `Obd2Client.readStoredDtcs()` with `_requestMode` (headers on, `UNABLE TO CONNECT` retried, modes restored, `?` and retry exhaustion throw `StateError`). CAN reply skips a count byte, unverified on a CAN car. Example card `Read stored DTCs`. 190 library and 11 example tests pass. Not on hardware.
 - 2026-12-17 (issue #2, Mode 07): branch `feature/mode-07-pending-dtcs` off `release/0.2.0`. Adds `readPendingDtcs()` (`07`, `47`). The DTC read body is now `_readDtcMode`, shared with `readStoredDtcs`. Example card `Read pending DTCs`. Not on hardware.
@@ -113,3 +128,6 @@ License: MIT. Public repo: https://github.com/SlopSync-Labs/obd2_kit
 - 2026-12-17 (issue #22, battery voltage): branch `feature/read-battery-voltage` off `release/0.2.0`. Adds `Obd2Client.readBatteryVoltage()` (`ATRV` via `sendRaw`, returns `double?`, null for `?`, `NO DATA`, empty or timeout; connection errors still throw). Parser `parseBatteryVoltage` in `lib/src/obd_battery.dart`. 256 library tests pass (14 new in `test/obd_battery_test.dart`), analyze shows only the 4 known notes. README and CHANGELOG updated. Merged into `release/0.2.0` via PR #34 (merge `8429576`); issue #22 closed by hand (PR targets `release/0.2.0`, so GitHub does not auto-close). Not on hardware; the VEEPEAK previously read `14.5V` for `ATRV` through the debug server. Not on `main`.
 - 2026-12-17 (issue #28, online VIN decode): branch `feature/online-vin-decode` off `release/0.2.0`. Adds `decodeVinOnline(vin, {fetch})`, `isLookupVin`, `VinDecode` and `VinDecodeException` (`lib/src/obd_vin_decode.dart`). Malformed VIN throws `ArgumentError` before any request. 17 new tests in `test/obd_vin_decode_test.dart`, all with an injected fetch; library suite 273 pass, analyze shows only the 4 known notes. README section "Online VIN decode" says the call sends the VIN to NHTSA, and only the VIN. CHANGELOG updated. Not run against the live NHTSA API. Merged into `release/0.2.0` via PR #35 (merge `81849f5`) on Jason's OK. Issue #28 closed on 2026-12-17 (merged into `release/0.2.0`); the `v0.2.0-dev` tag is not moved yet.
 - 2026-12-17 (issue #33, landscape insets): branch `fix/landscape-safe-area` off `release/0.2.0`, PR #36 merged into `release/0.2.0` as `e499b03` on Jason's OK. Issue #33 stays open until `main`. The example home page and the Adapter profile screen body is now wrapped in `SafeArea` (the bottom-only `MediaQuery` padding is replaced by a plain 16 inset), so controls and the debug log clear the navigation bar in landscape. Example analyze shows only the 4 known notes, example tests 18 pass. The Settings sheet (`example/lib/settings.dart`) overflowed in landscape (105 px); it now scrolls and opens with `isScrollControlled`. Checked on the Pixel by Jason: looks good.
+- 2026-12-17 (README rewrite): README reorganised by task for pub.dev readers: install, quick start, API table by task, "Changes the vehicle" and "What leaves the phone" summaries, then one section per task. Retry and timing rules moved to `doc/connection.md`. No code changed. Not committed.
+- 2026-12-17 (PR #19, VEEPEAK profile, backfilled): `feature/profile-veepeak` merged into `release/0.2.0` as `a65a67b` (PR #19). Adds `adapter_profiles/veepeak_android_20261217T2008Z.json`, captured on Android. Dev tag `v0.2.0-dev` moved to `a65a67b`. This entry was missing from the log, so the tag move was not recorded when it happened.
+- 2026-12-17 (CLAUDE.md cleanup): this file's layout was reduced to the current files (per-issue history removed; it stays in the log). Current state now has the release status, verification status, analyze and build notes, and open decisions, in place of the old per-issue bullets. Stale claims fixed: the analyze note count (3 vs 4), the profile screen and debug server 'not yet on the Pixel' (both were checked on the Pixel), the dev tag position, and test counts (removed, see log). Log entries put in date order. Flagged, not changed: `adapter_profiles/README.md` says the folder is not published, which conflicts with the recorded decision that it ships.
