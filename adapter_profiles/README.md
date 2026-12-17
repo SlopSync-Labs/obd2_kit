@@ -1,0 +1,51 @@
+# Adapter profiles
+
+One file per adapter, captured with `Obd2Client.captureProfile()`. Together
+they show what to expect from an adapter when it connects: which set-up
+commands it accepts, how its first `0100` behaves, and how its BLE table is
+laid out. This folder is not part of the published package.
+
+## Capturing a profile
+
+Connect and open the session first, then capture:
+
+```dart
+await client.connect(device);
+await client.openSession(deviceId: device.id);
+final profile = await client.captureProfile(deviceId: device.id);
+print(profile.toText());          // short form, for an issue
+print(jsonEncode(profile.toJson())); // the file contents
+```
+
+Send the first `0100` from your app before capturing, so the profile can
+record how the adapter answered its first request.
+
+## Submitting a profile
+
+Add the JSON as `<adapter-slug>.<platform>.json`, for example
+`veepeak-obdcheck-ble.android.json`:
+
+- `<adapter-slug>`: lower case, hyphens, from the advertised name.
+- `<platform>`: the `platform` value in the file (`android`, `iOS`,
+  `macOS`, `windows`).
+
+Open a PR, or paste the JSON into an issue and we will add it.
+
+## What a profile holds
+
+- `schemaVersion`, `libraryVersion`.
+- `ble`: advertised name and services, the GATT table with each
+  characteristic's properties, the characteristics used, the write mode, and
+  the MTU.
+- `identity`: `ATI`, `AT@1`, `ATRV`, and `STDI` / `STI` on STN chips.
+- `setUp`: the reply to each set-up command the library runs.
+- `firstRequest`: outcome and time of the first `0100`.
+
+## What a profile must not hold
+
+- No device ID. On Android it is the unit's Bluetooth address. The test in
+  `test/adapter_profiles_test.dart` fails if a MAC-style address appears.
+- No VIN and no PID values. A `0100` that returned data is recorded as
+  `data`, with no bytes.
+
+Check the file before you submit it. The test reads every file in this folder.

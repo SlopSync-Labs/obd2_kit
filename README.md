@@ -154,6 +154,24 @@ after it does nothing new.
 `scan()` lists only OBD-looking adapters by default (name, or an advertised
 OBD serial service). Pass `onlyObd: false` to list every device.
 
+### Adapter profile
+
+`captureProfile()` describes the connected adapter, for bug reports and for
+the adapter profile store in `adapter_profiles/`. It sends only read-only
+commands (`ATI`, `AT@1`, `ATRV`, and `STDI` / `STI` on STN chips). The library
+does not send the profile anywhere.
+
+```dart
+final profile = await client.captureProfile(deviceId: device.id);
+print(profile.toText());             // short form, for pasting into an issue
+final json = profile.toJson();       // map with schemaVersion
+```
+
+The profile holds the BLE layout, the identity replies, the set-up replies
+(`ATWS`, `ATE0`, `ATL0`, `ATSP0`), and the outcome and timing of the first
+`0100`. A command that is rejected or times out gives a null field, and the
+rest of the profile is kept. It holds no device ID, no VIN, and no PID values.
+
 ## Example app
 
 `example/` is a small Android tester app — a list of every supported
