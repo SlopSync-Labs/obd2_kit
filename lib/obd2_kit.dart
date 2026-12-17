@@ -1,5 +1,14 @@
 export 'src/obd_device.dart';
 export 'src/obd_client.dart';
+export 'src/obd_adapter_profile.dart'
+    show
+        AdapterProfile,
+        BleLayout,
+        FirstRequest,
+        GattServiceInfo,
+        GattCharacteristicInfo,
+        adapterProfileSchemaVersion,
+        obd2KitVersion;
 export 'src/obd_pid.dart';
 export 'src/obd_adapter_filter.dart';
 export 'src/obd_vehicle_check.dart';

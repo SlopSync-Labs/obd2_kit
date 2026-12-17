@@ -1,5 +1,13 @@
 ## 0.2.0-dev (not released)
 
+* Added `Obd2Client.captureProfile({deviceId})` (issue #11). It returns an
+  `AdapterProfile` with `toJson()` (carries `schemaVersion`) and `toText()`.
+  It records the BLE layout, `ATI` / `AT@1` / `ATRV` (and `STDI` / `STI` where
+  answered), the set-up replies, and the first `0100` outcome and timing. Only
+  read-only commands are sent. The profile holds no device ID, VIN, or PID
+  values. A failing command gives a null field. Nothing is sent by the library.
+* Added `adapter_profiles/` for captured adapter profiles, checked by
+  `test/adapter_profiles_test.dart`.
 * Retries for the first requests after connect (issue #8). Each takes
   `attempts` (default 5) and `onAttempt(n)`, and waits `retryDelay` times the
   failed try number between tries (`retryDelay` defaults to 1 s):

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart' as fbp;
 
 import 'obd_adapter_filter.dart';
+import 'obd_adapter_profile.dart';
 import 'obd_device.dart';
 import 'obd_isotp.dart';
 import 'obd_pid.dart';
@@ -296,6 +297,21 @@ class Obd2Client {
     _sendCommand = null;
     _sessionDevice = null;
     _testSession = false;
+    _resetProfileState();
+  }
+
+  // What captureProfile reports about the open session. Filled in as the
+  // session opens and as commands go through [_observed]; cleared with it.
+  BleLayout? _layout;
+  final Map<String, String?> _setUpReplies = {};
+  FirstRequest? _firstRequest;
+  bool _firstRequestDone = false;
+
+  void _resetProfileState() {
+    _layout = null;
+    _setUpReplies.clear();
+    _firstRequest = null;
+    _firstRequestDone = false;
   }
 
   /// Whether the given device id currently has a live BLE connection, per
@@ -471,9 +487,110 @@ class Obd2Client {
   Future<void> attachTestSession(
     Future<String> Function(String cmd, {Duration? timeout}) send,
   ) async {
-    _sendCommand = send;
+    _resetProfileState();
+    final observed = _observed(send);
+    _sendCommand = observed;
     _testSession = true;
-    await _runInit(send);
+    await _runInit(observed);
+  }
+
+  /// Sets the BLE layout that [captureProfile] reports, for tests.
+  @visibleForTesting
+  void setBleLayoutForTest(BleLayout? layout) => _layout = layout;
+
+  /// Wraps [send] so the set-up replies and the first `0100` are kept for
+  /// [captureProfile]. The command goes out unchanged and its reply is
+  /// returned unchanged.
+  Future<String> Function(String cmd, {Duration? timeout}) _observed(
+    Future<String> Function(String cmd, {Duration? timeout}) send,
+  ) {
+    return (cmd, {timeout}) => _observe(send, cmd, timeout: timeout);
+  }
+
+  static const _setUpCommands = {'ATWS', 'ATE0', 'ATL0', 'ATSP0'};
+
+  Future<String> _observe(
+    Future<String> Function(String cmd, {Duration? timeout}) send,
+    String cmd, {
+    Duration? timeout,
+  }) async {
+    final key = cmd.toUpperCase().replaceAll(' ', '');
+    final isSetUp = _setUpCommands.contains(key);
+    final isFirst = key == '0100' && !_firstRequestDone;
+    if (!isSetUp && !isFirst) return send(cmd, timeout: timeout);
+
+    final watch = Stopwatch()..start();
+    try {
+      final reply = await send(cmd, timeout: timeout);
+      if (isSetUp) _setUpReplies[key] = cleanProfileReply(reply);
+      if (isFirst) {
+        final outcome = classifyVehicleReply(reply) == VehicleState.vehicleOk
+            ? 'data'
+            : (cleanProfileReply(reply) ?? 'no reply');
+        _firstRequest = FirstRequest(
+          outcome: outcome,
+          elapsedMs: watch.elapsedMilliseconds,
+        );
+      }
+      return reply;
+    } on TimeoutException {
+      if (isSetUp) _setUpReplies[key] = null;
+      if (isFirst) {
+        _firstRequest = FirstRequest(
+          outcome: 'timeout',
+          elapsedMs: watch.elapsedMilliseconds,
+        );
+      }
+      rethrow;
+    } finally {
+      if (isFirst) _firstRequestDone = true;
+    }
+  }
+
+  /// Describes the connected adapter: its BLE layout, what it reports about
+  /// itself, which set-up commands it accepted, and the first `0100` result.
+  ///
+  /// Sends only read-only commands (`ATI`, `AT@1`, `ATRV`, `STDI`, `STI`). A
+  /// command that is rejected, times out, or is not sent gives a null field,
+  /// and the rest of the profile is still returned. Nothing is sent anywhere.
+  /// The profile holds no VIN, no PID values, and no device ID.
+  ///
+  /// Call it after [connect] and [openSession]. The set-up replies and the
+  /// first `0100` are the ones recorded while the session opened, so they
+  /// describe the session that was actually run.
+  Future<AdapterProfile> captureProfile({
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 3),
+  }) {
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: const Duration(seconds: 15),
+      action: (send) async {
+        Future<String?> probe(String cmd) async {
+          try {
+            return identityValue(await send(cmd, timeout: timeout));
+          } catch (_) {
+            return null;
+          }
+        }
+
+        final ati = await probe('ATI');
+        final atAt1 = await probe('AT@1');
+        final atrv = await probe('ATRV');
+        final stdi = await probe('STDI');
+        final sti = await probe('STI');
+        return AdapterProfile(
+          ble: _layout,
+          ati: ati,
+          atAt1: atAt1,
+          atrv: atrv,
+          stdi: stdi,
+          sti: sti,
+          setUp: Map.of(_setUpReplies),
+          firstRequest: _firstRequest,
+        );
+      },
+    );
   }
 
   /// Runs the ELM327 reset and sets the tracked modes to the session defaults.
@@ -807,6 +924,13 @@ class Obd2Client {
     }
     final writeWithoutResponse =
         !writeChar.properties.write && writeChar.properties.writeWithoutResponse;
+    _layout = _describeLayout(
+      bleDevice,
+      services,
+      writeChar,
+      notifyChar,
+      writeWithoutResponse,
+    );
 
     await notifyChar.setNotifyValue(true);
     // Give the adapter's BLE stack a moment to settle after enabling
@@ -860,10 +984,73 @@ class Obd2Client {
 
     _notifySub = sub;
     _responseController = responseController;
-    _sendCommand = sendCommand;
+    final observed = _observed(sendCommand);
+    _sendCommand = observed;
     _commandTimeout = timeout;
 
-    await _runInit(sendCommand);
+    await _runInit(observed);
+  }
+
+  /// Builds the BLE part of an adapter profile from the discovered GATT table
+  /// and the characteristics the library chose. The device ID is not used:
+  /// the advertised name is kept only if it is not the ID itself.
+  BleLayout _describeLayout(
+    fbp.BluetoothDevice bleDevice,
+    List<fbp.BluetoothService> services,
+    fbp.BluetoothCharacteristic writeChar,
+    fbp.BluetoothCharacteristic notifyChar,
+    bool writeWithoutResponse,
+  ) {
+    String? advName;
+    var advServices = <String>[];
+    for (final result in fbp.FlutterBluePlus.lastScanResults) {
+      if (result.device.remoteId == bleDevice.remoteId) {
+        advName = result.advertisementData.advName;
+        advServices =
+            result.advertisementData.serviceUuids.map((g) => g.str).toList();
+        break;
+      }
+    }
+    final name = (advName != null && advName.isNotEmpty)
+        ? advName
+        : bleDevice.platformName;
+    final id = bleDevice.remoteId.str;
+
+    int? mtu;
+    try {
+      mtu = bleDevice.mtuNow;
+    } catch (_) {
+      // Not reported on this platform or connection.
+    }
+
+    return BleLayout(
+      platform: defaultTargetPlatform.name,
+      advertisedName: (name.isEmpty || name == id) ? null : name,
+      advertisedServices: advServices,
+      services: [
+        for (final s in services)
+          GattServiceInfo(
+            uuid: s.serviceUuid.str,
+            characteristics: [
+              for (final c in s.characteristics)
+                GattCharacteristicInfo(
+                  uuid: c.characteristicUuid.str,
+                  properties: [
+                    if (c.properties.read) 'read',
+                    if (c.properties.write) 'write',
+                    if (c.properties.writeWithoutResponse) 'writeWithoutResponse',
+                    if (c.properties.notify) 'notify',
+                    if (c.properties.indicate) 'indicate',
+                  ],
+                ),
+            ],
+          ),
+      ],
+      writeCharacteristic: writeChar.characteristicUuid.str,
+      notifyCharacteristic: notifyChar.characteristicUuid.str,
+      writeMode: writeWithoutResponse ? 'withoutResponse' : 'withResponse',
+      mtu: mtu,
+    );
   }
 
   /// Parses a (possibly multi-line) Mode 09 PID 02 response into a 17-char
