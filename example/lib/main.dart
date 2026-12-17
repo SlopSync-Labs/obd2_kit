@@ -697,85 +697,85 @@ class _TesterHomePageState extends State<TesterHomePage> {
           ),
         ],
       ),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          16,
-          16,
-          16 + MediaQuery.of(context).padding.bottom,
-        ),
-        children: [
-          Text('Connection', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('State: ${_connectionState.name}'),
-                    if (_connectProgress != null)
-                      Text(_connectProgress!,
-                          style: Theme.of(context).textTheme.bodySmall),
-                  ],
+      // SafeArea keeps the controls clear of the system navigation bar in
+      // landscape (side edges) and at the bottom; the live traffic log at the
+      // end of the list can then be scrolled fully into view.
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text('Connection', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('State: ${_connectionState.name}'),
+                      if (_connectProgress != null)
+                        Text(_connectProgress!,
+                            style: Theme.of(context).textTheme.bodySmall),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              if (connected)
-                OutlinedButton(
-                  onPressed: _disconnect,
-                  child: const Text('Disconnect'),
-                )
-              else
-                ElevatedButton(
-                  onPressed: _scanning ? null : _scan,
-                  child: Text(_scanning ? 'Scanning…' : 'Scan'),
+                const SizedBox(width: 8),
+                if (connected)
+                  OutlinedButton(
+                    onPressed: _disconnect,
+                    child: const Text('Disconnect'),
+                  )
+                else
+                  ElevatedButton(
+                    onPressed: _scanning ? null : _scan,
+                    child: Text(_scanning ? 'Scanning…' : 'Scan'),
+                  ),
+              ],
+            ),
+            if (!connected) ...[
+              const SizedBox(height: 8),
+              for (final device in _devices)
+                ListTile(
+                  title: Text(device.displayName),
+                  subtitle: Text(device.id),
+                  selected: device.id == _selectedDevice?.id,
+                  onTap: () => _connect(device),
                 ),
             ],
-          ),
-          if (!connected) ...[
+            const Divider(height: 32),
+            _buildRawCommandCard(connected),
+            const Divider(height: 32),
+            if (kDebugMode) ...[
+              _buildLiveTrafficCard(),
+              const Divider(height: 32),
+            ],
+            Text('Functions', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
-            for (final device in _devices)
-              ListTile(
-                title: Text(device.displayName),
-                subtitle: Text(device.id),
-                selected: device.id == _selectedDevice?.id,
-                onTap: () => _connect(device),
+            for (final op in _operations) _buildOperationCard(op, connected),
+            if (_pidOperations.isNotEmpty) ...[
+              const Divider(height: 32),
+              Text(
+                'Supported PIDs (${_pidOperations.length})',
+                style: Theme.of(context).textTheme.titleMedium,
               ),
+              const SizedBox(height: 8),
+              for (final op in _pidOperations) _buildOperationCard(op, connected),
+            ],
+            if (_unregisteredPidOperations.isNotEmpty) ...[
+              const Divider(height: 32),
+              Text(
+                'Unidentified PIDs (${_unregisteredPidOperations.length})',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const Text(
+                'Supported by this vehicle but not yet decoded by obd2_kit — '
+                'run one to see its raw response bytes.',
+              ),
+              const SizedBox(height: 8),
+              for (final op in _unregisteredPidOperations) _buildOperationCard(op, connected),
+            ],
           ],
-          const Divider(height: 32),
-          _buildRawCommandCard(connected),
-          const Divider(height: 32),
-          if (kDebugMode) ...[
-            _buildLiveTrafficCard(),
-            const Divider(height: 32),
-          ],
-          Text('Functions', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          for (final op in _operations) _buildOperationCard(op, connected),
-          if (_pidOperations.isNotEmpty) ...[
-            const Divider(height: 32),
-            Text(
-              'Supported PIDs (${_pidOperations.length})',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            for (final op in _pidOperations) _buildOperationCard(op, connected),
-          ],
-          if (_unregisteredPidOperations.isNotEmpty) ...[
-            const Divider(height: 32),
-            Text(
-              'Unidentified PIDs (${_unregisteredPidOperations.length})',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const Text(
-              'Supported by this vehicle but not yet decoded by obd2_kit — '
-              'run one to see its raw response bytes.',
-            ),
-            const SizedBox(height: 8),
-            for (final op in _unregisteredPidOperations) _buildOperationCard(op, connected),
-          ],
-        ],
+        ),
       ),
     );
   }

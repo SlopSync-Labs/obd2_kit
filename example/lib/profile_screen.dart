@@ -109,86 +109,84 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final profile = _profile;
     return Scaffold(
       appBar: AppBar(title: const Text('Adapter profile')),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          16,
-          16,
-          16 + MediaQuery.of(context).padding.bottom,
-        ),
-        children: [
-          const Text(
-            'Reads the adapter only: its identity, its set-up replies and its '
-            'BLE layout. No vehicle data and no device ID.',
-          ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _running ? null : _go,
-            child: _running
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('Go'),
-          ),
-          const SizedBox(height: 8),
-          const FilledButton(
-            onPressed: null,
-            child: Text('Submit profile (not yet available)'),
-          ),
-          if (_error != null) ...[
+      // SafeArea keeps the list clear of the system navigation bar in landscape.
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            const Text(
+              'Reads the adapter only: its identity, its set-up replies and its '
+              'BLE layout. No vehicle data and no device ID.',
+            ),
             const SizedBox(height: 16),
-            Text(
-              'Error: $_error',
-              style: TextStyle(color: theme.colorScheme.error),
-            ),
-          ],
-          if (profile != null) ...[
-            const Divider(height: 32),
-            Row(
-              children: [
-                Expanded(
-                  child: Text('Result', style: theme.textTheme.titleMedium),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () => _copyJson(profile),
-                  icon: const Icon(Icons.copy, size: 16),
-                  label: const Text('Copy JSON'),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: () => _saveFile(profile),
-                  icon: const Icon(Icons.save_alt, size: 16),
-                  label: const Text('Save to file'),
-                ),
-              ],
+            FilledButton(
+              onPressed: _running ? null : _go,
+              child: _running
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Go'),
             ),
             const SizedBox(height: 8),
-            SelectableText(
-              profile.toText(),
-              style: const TextStyle(fontFamily: 'monospace'),
+            const FilledButton(
+              onPressed: null,
+              child: Text('Submit profile (not yet available)'),
             ),
-            const SizedBox(height: 8),
-            Text(
-              'File name: ${_suggestedFileName(profile)}',
-              style: theme.textTheme.bodySmall,
-            ),
-            if (_shareProblems != null) ...[
+            if (_error != null) ...[
               const SizedBox(height: 16),
               Text(
-                'Not copied or saved: the profile holds data that must not be '
-                'shared.',
+                'Error: $_error',
                 style: TextStyle(color: theme.colorScheme.error),
               ),
-              for (final p in _shareProblems!)
+            ],
+            if (profile != null) ...[
+              const Divider(height: 32),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('Result', style: theme.textTheme.titleMedium),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => _copyJson(profile),
+                    icon: const Icon(Icons.copy, size: 16),
+                    label: const Text('Copy JSON'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => _saveFile(profile),
+                    icon: const Icon(Icons.save_alt, size: 16),
+                    label: const Text('Save to file'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SelectableText(
+                profile.toText(),
+                style: const TextStyle(fontFamily: 'monospace'),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'File name: ${_suggestedFileName(profile)}',
+                style: theme.textTheme.bodySmall,
+              ),
+              if (_shareProblems != null) ...[
+                const SizedBox(height: 16),
                 Text(
-                  '${p.path}: ${p.message}',
+                  'Not copied or saved: the profile holds data that must not be '
+                  'shared.',
                   style: TextStyle(color: theme.colorScheme.error),
                 ),
+                for (final p in _shareProblems!)
+                  Text(
+                    '${p.path}: ${p.message}',
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+              ],
             ],
           ],
-        ],
+        ),
       ),
     );
   }
