@@ -126,6 +126,16 @@ final reply = await client.sendRaw('ATRV', timeout: const Duration(seconds: 3));
 `sendRaw` returns the adapter's text exactly as received. It is never
 reformatted.
 
+`readBatteryVoltage()` sends `ATRV` and returns the battery voltage in volts
+(for example `12.6`), or `null` if the reply cannot be parsed or the adapter
+does not answer in time. It does not throw for those cases; connection errors
+are still thrown. A low reading with the engine off usually means a weak
+battery or the ignition is off. The library does not judge that; the app does.
+
+```dart
+final volts = await client.readBatteryVoltage();
+```
+
 `readVin()` does not depend on how the caller configured the adapter. For its
 own read it sets headers on (`ATH1`) and spaces on (`ATS1`), then restores the
 headers and spaces that `sendRaw` last set. The adapter ends up as the caller

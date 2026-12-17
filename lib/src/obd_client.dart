@@ -5,6 +5,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart' as fbp;
 
 import 'obd_adapter_filter.dart';
 import 'obd_adapter_profile.dart';
+import 'obd_battery.dart';
 import 'obd_control.dart';
 import 'obd_device.dart';
 import 'obd_dtc.dart';
@@ -377,6 +378,28 @@ class Obd2Client {
         }
       },
     );
+  }
+
+  /// Reads the adapter's battery voltage (`ATRV`) in volts, for example 12.6.
+  ///
+  /// Sends `ATRV` through [sendRaw]; no vehicle request is made. Returns null
+  /// when the reply cannot be parsed (`?`, `NO DATA`, empty) or the adapter
+  /// does not answer within [timeout]. It does not throw for those cases.
+  ///
+  /// A null result does not say whether the battery is low. A low voltage with
+  /// the engine off usually means a weak battery or the ignition is off; that
+  /// judgement is left to the app. Connection errors are still thrown.
+  Future<double?> readBatteryVoltage({
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    final String reply;
+    try {
+      reply = await sendRaw('ATRV', deviceId: deviceId, timeout: timeout);
+    } on ObdTimeout {
+      return null;
+    }
+    return parseBatteryVoltage(reply);
   }
 
   /// Reads the vehicle's VIN over the connected OBD-II adapter, using the
