@@ -7,6 +7,7 @@ import 'obd_adapter_filter.dart';
 import 'obd_adapter_profile.dart';
 import 'obd_device.dart';
 import 'obd_dtc.dart';
+import 'obd_freeze_frame.dart';
 import 'obd_isotp.dart';
 import 'obd_mode.dart';
 import 'obd_pid.dart';
@@ -469,6 +470,68 @@ class Obd2Client {
       retryDelay: retryDelay,
       onAttempt: onAttempt,
     );
+  }
+
+  /// Reads one PID's freeze frame data, Mode 02: the values captured when the
+  /// stored fault was set. [frame] is `0` for the first stored fault.
+  ///
+  /// Returns null if the vehicle has no freeze frame stored (`NO DATA`) or
+  /// does not return [pid] for that frame. Otherwise returns a [FreezeFrame]
+  /// with the raw data bytes, and the decoded value when [pid] is in the
+  /// Mode 01 registry. When several modules answer, the first match is used.
+  ///
+  /// Throws [ArgumentError] for a PID or frame outside 0-255. Retries and
+  /// errors work as in [readStoredDtcs]. Applies to CAN, KWP and legacy
+  /// protocols; CAN is the protocol this has been checked against in tests.
+  Future<FreezeFrame?> readFreezeFrame({
+    required int pid,
+    int frame = 0,
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+    int attempts = defaultAttempts,
+    Duration retryDelay = defaultRetryDelay,
+    OnAttempt? onAttempt,
+  }) async {
+    RangeError.checkValueInInterval(pid, 0, 0xFF, 'pid');
+    RangeError.checkValueInInterval(frame, 0, 0xFF, 'frame');
+    assert(attempts >= 1);
+    String hex(int b) => b.toRadixString(16).padLeft(2, '0').toUpperCase();
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: (send) async {
+        final replies = await _requestMode(
+          send,
+          '02${hex(pid)}${hex(frame)}',
+          responseMode: 0x42,
+          attempts: attempts,
+          retryDelay: retryDelay,
+          onAttempt: onAttempt,
+        );
+        return freezeFrameFromReplies(replies, pid: pid, frame: frame);
+      },
+    );
+  }
+
+  /// Reads the diagnostic trouble code that caused the freeze frame (PID
+  /// `0x02`, frame 0), or null if none is stored (`0000` or no freeze frame).
+  Future<Dtc?> readFreezeFrameDtc({
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+    int attempts = defaultAttempts,
+    Duration retryDelay = defaultRetryDelay,
+    OnAttempt? onAttempt,
+  }) async {
+    final frame = await readFreezeFrame(
+      pid: 0x02,
+      deviceId: deviceId,
+      timeout: timeout,
+      attempts: attempts,
+      retryDelay: retryDelay,
+      onAttempt: onAttempt,
+    );
+    if (frame == null) return null;
+    return decodeDtcPairs(frame.data).firstOrNull;
   }
 
   /// Reads the permanent diagnostic trouble codes, Mode 0A. These codes are
