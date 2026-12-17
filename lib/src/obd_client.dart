@@ -13,6 +13,7 @@ import 'obd_mode.dart';
 import 'obd_o2_monitor.dart';
 import 'obd_pid.dart';
 import 'obd_retry.dart';
+import 'obd_test_results.dart';
 import 'obd_vehicle_check.dart';
 
 enum ObdConnectionState { disconnected, connecting, connected, error }
@@ -470,6 +471,47 @@ class Obd2Client {
       attempts: attempts,
       retryDelay: retryDelay,
       onAttempt: onAttempt,
+    );
+  }
+
+  /// Reads the on-board monitoring test results for [mid], Mode 06. These are
+  /// the results of tests that are not monitored continuously, such as a
+  /// catalyst or EVAP test. Each [TestResult] has the raw value and its limits.
+  /// Pass/fail is decided from those raw values (see [TestResult.passed]).
+  ///
+  /// Returns one list of results per module that answers, flattened. Empty
+  /// when there is no data (`NO DATA`). Values are not scaled into units: the
+  /// scaling depends on the component (see ISO 15031-5), so the caller applies
+  /// it.
+  ///
+  /// Throws [RangeError] for a MID outside 0-255. Retries and errors work as
+  /// in [readStoredDtcs]. Applies to CAN vehicles; legacy protocols do not
+  /// define Mode 06, so they usually return an empty list.
+  Future<List<TestResult>> readTestResults({
+    required int mid,
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+    int attempts = defaultAttempts,
+    Duration retryDelay = defaultRetryDelay,
+    OnAttempt? onAttempt,
+  }) async {
+    RangeError.checkValueInInterval(mid, 0, 0xFF, 'mid');
+    assert(attempts >= 1);
+    final cmd = '06${mid.toRadixString(16).padLeft(2, '0').toUpperCase()}';
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: (send) async {
+        final replies = await _requestMode(
+          send,
+          cmd,
+          responseMode: 0x46,
+          attempts: attempts,
+          retryDelay: retryDelay,
+          onAttempt: onAttempt,
+        );
+        return testResultsFromReplies(replies, mid: mid);
+      },
     );
   }
 
