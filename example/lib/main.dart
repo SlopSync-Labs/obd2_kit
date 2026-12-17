@@ -155,6 +155,7 @@ class _TesterHomePageState extends State<TesterHomePage> {
       case _HomeMenuItem.settings:
         showModalBottomSheet(
           context: context,
+          isScrollControlled: true,
           builder: (context) => SettingsSheet(
             themeMode: widget.themeMode,
             onThemeModeChanged: widget.onThemeModeChanged,
