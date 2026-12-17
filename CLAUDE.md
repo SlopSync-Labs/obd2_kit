@@ -64,7 +64,7 @@ Other:
 
 - `release/0.2.0` has all of the work listed in the running log. None of it is on `main`.
 - Merging to `main` and tagging `v0.2.0` need Jason's OK.
-- Dev tag `v0.2.0-dev` is at `a65a67b` (PR #19). It is behind `release/0.2.0` and has not moved since.
+- Dev tag `v0.2.0-dev` is at `ac8a159` (PR #37, the release head). Moved there from `a65a67b` on 2026-12-17.
 - Issues closed by hand on `release/0.2.0`, since GitHub closes only on `main`: #2, #3, #5, #8, #11, #14, #22, #28. Issue #33 stays open until `main`.
 - `CHANGELOG.md` still has the per-feature `## 0.2.0-dev (not released)` section, written before the release-time rule. At release it is replaced by one `0.2.0` entry from the merged work.
 
