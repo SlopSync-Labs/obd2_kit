@@ -1,5 +1,9 @@
 ## 0.2.0-dev (not released)
 
+* Added `Obd2Client.readBatteryVoltage({deviceId, timeout})` (issue #22). It
+  sends `ATRV` and returns volts as a `double`, or `null` for `?`, `NO DATA`,
+  an empty reply or a timeout (it does not throw for those). The parser is
+  internal.
 * Added the shared groundwork for the OBD-II modes (issue #2): a `Dtc` model
   (`P`/`C`/`B`/`U` codes in SAE J2012 form) and `decodeDtcPairs`, which skips
   `00 00` padding. Reply parsing handles CAN (ISO-TP), KWP and headers-off
