@@ -22,12 +22,23 @@ record how the adapter answered its first request.
 
 ## Submitting a profile
 
-Add the JSON as `<adapter-slug>.<platform>.json`, for example
-`veepeak-obdcheck-ble.android.json`:
+The app's **Save to file** button suggests the name. Names have the form
+`<name>_<model>_<platform>_<timestamp>.json`, with `_` between parts and no
+other underscores or dots before `.json`:
 
-- `<adapter-slug>`: lower case, hyphens, from the advertised name.
+- `<name>`: the advertised BLE name, lower case, hyphens (for example
+  `veepeak`).
+- `<model>`: only when the adapter answers `STDI` (STN chips), lower case,
+  hyphens. It is left out otherwise. The name never needs typed input.
 - `<platform>`: the `platform` value in the file (`android`, `iOS`,
-  `macOS`, `windows`).
+  `macOS`, `windows`, `linux`), or `unknown`.
+- `<timestamp>`: capture time in UTC as `YYYYMMDDTHHMMZ`, for example
+  `20261217T0215Z`.
+
+Examples: `veepeak_android_20261217T0215Z.json`, and with a model
+`obdlink_obdlink-mx-r1-2_android_20261217T0215Z.json`. The rule is
+`isAdapterProfileFileName` in the library, and `test/adapter_profiles_test.dart`
+checks every file here against it.
 
 Open a PR, or paste the JSON into an issue and we will add it.
 
