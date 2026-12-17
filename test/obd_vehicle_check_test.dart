@@ -114,7 +114,7 @@ void main() {
         return 'OK\r\r>';
       });
 
-      final result = await client.checkVehicle();
+      final result = await client.checkVehicle(retryDelay: Duration.zero);
 
       expect(result.state, VehicleState.vehicleOk);
       expect(result.protocol, 'A3');
@@ -127,7 +127,7 @@ void main() {
         return 'A0\r\r>';
       });
 
-      final result = await client.checkVehicle();
+      final result = await client.checkVehicle(retryDelay: Duration.zero);
 
       expect(result.state, VehicleState.adapterOnly);
       expect(result.protocol, 'A0');
@@ -139,7 +139,7 @@ void main() {
         return 'A3\r\r>';
       });
 
-      final result = await client.checkVehicle();
+      final result = await client.checkVehicle(retryDelay: Duration.zero);
 
       expect(result.state, VehicleState.unknown);
       expect(result.protocol, isNull);
@@ -154,10 +154,74 @@ void main() {
         throw TimeoutException('no reply', timeout);
       });
 
-      final result = await client.checkVehicle();
+      final result = await client.checkVehicle(retryDelay: Duration.zero);
 
       expect(result.state, VehicleState.vehicleOk);
       expect(result.protocol, isNull);
+    });
+
+    test('UNABLE TO CONNECT then data: vehicleOk, two 0100 and one ATDPN',
+        () async {
+      var replies = ['UNABLE TO CONNECT\r\n>', '41 00 BE 3F B8 10 \r\r>'];
+      await attach((cmd, _) async {
+        if (cmd == '0100') return replies.removeAt(0);
+        return 'A3\r\r>';
+      });
+      final tries = <int>[];
+
+      final result = await client.checkVehicle(
+          retryDelay: Duration.zero, onAttempt: tries.add);
+
+      expect(result.state, VehicleState.vehicleOk);
+      expect(result.protocol, 'A3');
+      expect(tries, [1, 2]);
+      expect(sent, ['0100', '0100', 'ATDPN']);
+    });
+
+    test('five UNABLE TO CONNECT replies: adapterOnly, five 0100 then ATDPN',
+        () async {
+      await attach((cmd, _) async {
+        if (cmd == '0100') return 'UNABLE TO CONNECT\r\n>';
+        return 'A0\r\r>';
+      });
+
+      final result = await client.checkVehicle(retryDelay: Duration.zero);
+
+      expect(result.state, VehicleState.adapterOnly);
+      expect(result.protocol, 'A0');
+      expect(sent, ['0100', '0100', '0100', '0100', '0100', 'ATDPN']);
+    });
+
+    test('attempts: 2 gives up after two 0100 tries', () async {
+      await attach((cmd, _) async {
+        if (cmd == '0100') return 'NO DATA\r\n>';
+        return 'A0\r\r>';
+      });
+      final tries = <int>[];
+
+      final result = await client.checkVehicle(
+          attempts: 2, retryDelay: Duration.zero, onAttempt: tries.add);
+
+      expect(result.state, VehicleState.adapterOnly);
+      expect(tries, [1, 2]);
+    });
+
+    test('timeout on a retry gives unknown and no ATDPN', () async {
+      var calls = 0;
+      await attach((cmd, timeout) async {
+        if (cmd == '0100') {
+          calls++;
+          if (calls == 1) return 'UNABLE TO CONNECT\r\n>';
+          throw TimeoutException('no reply', timeout);
+        }
+        return 'A3\r\r>';
+      });
+
+      final result = await client.checkVehicle(retryDelay: Duration.zero);
+
+      expect(result.state, VehicleState.unknown);
+      expect(result.protocol, isNull);
+      expect(sent, ['0100', '0100']);
     });
 
     test('dropped link is rethrown', () async {

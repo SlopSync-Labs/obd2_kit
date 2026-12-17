@@ -141,6 +141,8 @@ class _TesterHomePageState extends State<TesterHomePage> {
   ObdDevice? _selectedDevice;
   bool _scanning = false;
   ObdConnectionState _connectionState = ObdConnectionState.disconnected;
+  // Shown while connect retries, e.g. "Connecting, try 2 of 5".
+  String? _connectProgress;
 
   // Raw command box: sends one line through Obd2Client.sendRaw.
   final _rawController = TextEditingController();
@@ -512,13 +514,36 @@ class _TesterHomePageState extends State<TesterHomePage> {
   }
 
   Future<void> _connect(ObdDevice device) async {
-    setState(() => _selectedDevice = device);
+    setState(() {
+      _selectedDevice = device;
+      _connectProgress = 'Connecting, try 1 of $defaultAttempts';
+    });
     try {
-      await _client.connect(device);
+      await _client.connect(
+        device,
+        onAttempt: (n) {
+          if (mounted) {
+            setState(() =>
+                _connectProgress = 'Connecting, try $n of $defaultAttempts');
+          }
+        },
+      );
+    } on ObdConnectError catch (e) {
+      if (!mounted) return;
+      final message = switch (e.stage) {
+        ObdConnectStage.link =>
+          'Could not reach the adapter after ${e.attempts} tries. Is it plugged in and powered?',
+        ObdConnectStage.setup =>
+          'Reached the adapter, but set-up failed after ${e.attempts} tries.',
+      };
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('Connect failed: $e')));
+    } finally {
+      if (mounted) setState(() => _connectProgress = null);
     }
   }
 
@@ -600,6 +625,7 @@ class _TesterHomePageState extends State<TesterHomePage> {
           Row(
             children: [
               Text('State: ${_connectionState.name}'),
+              if (_connectProgress != null) Text(_connectProgress!),
               const Spacer(),
               if (connected)
                 OutlinedButton(

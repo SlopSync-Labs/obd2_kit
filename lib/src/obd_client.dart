@@ -7,9 +7,58 @@ import 'obd_adapter_filter.dart';
 import 'obd_device.dart';
 import 'obd_isotp.dart';
 import 'obd_pid.dart';
+import 'obd_retry.dart';
 import 'obd_vehicle_check.dart';
 
 enum ObdConnectionState { disconnected, connecting, connected, error }
+
+/// The step of [Obd2Client.connect] that failed.
+enum ObdConnectStage {
+  /// The BLE link to the adapter could not be made.
+  link,
+
+  /// The BLE link was made, but the ELM327 set-up ([Obd2Client.openSession])
+  /// failed.
+  setup,
+}
+
+/// [Obd2Client.connect] failed on every try. [stage] says which step failed on
+/// the last try, so the app can choose its message.
+class ObdConnectError implements Exception {
+  const ObdConnectError(this.stage, this.cause, {required this.attempts});
+
+  final ObdConnectStage stage;
+
+  /// The error thrown by the failed step on the last try.
+  final Object cause;
+
+  /// How many tries were made.
+  final int attempts;
+
+  @override
+  String toString() =>
+      'ObdConnectError: ${stage.name} failed after $attempts attempt(s): $cause';
+}
+
+/// The BLE and adapter steps of [Obd2Client.connect]. Set on a client only by
+/// tests, to run the retry loop without a BLE device.
+@visibleForTesting
+class ObdConnectSteps {
+  const ObdConnectSteps({
+    required this.link,
+    required this.setUp,
+    required this.clear,
+  });
+
+  /// Makes the BLE link.
+  final Future<void> Function(ObdDevice device) link;
+
+  /// Runs the ELM327 set-up over the link.
+  final Future<void> Function(ObdDevice device, Duration timeout) setUp;
+
+  /// Drops the BLE link of a failed try, so a half-open link is not reused.
+  final Future<void> Function(ObdDevice device) clear;
+}
 
 /// The adapter did not answer a command within its time limit.
 class ObdTimeout implements Exception {
@@ -166,16 +215,69 @@ class Obd2Client {
     _scanSub = null;
   }
 
-  Future<void> connect(ObdDevice device) async {
+  /// Connects to the adapter and runs the ELM327 init ([openSession]) as one
+  /// try. A failed try drops the BLE link, so a half-open link is not reused,
+  /// then waits [retryDelay] times the failed try number before the next try.
+  /// Up to [attempts] tries are made.
+  ///
+  /// [onAttempt] is called with each try number, starting at 1. After the last
+  /// failed try this throws [ObdConnectError], whose stage names the step that
+  /// failed.
+  Future<void> connect(
+    ObdDevice device, {
+    int attempts = defaultAttempts,
+    Duration retryDelay = defaultRetryDelay,
+    OnAttempt? onAttempt,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    assert(attempts >= 1);
+    final steps = connectStepsForTest ?? _defaultConnectSteps;
     _connectionStateController.add(ObdConnectionState.connecting);
+    var stage = ObdConnectStage.link;
+    for (var n = 1;; n++) {
+      onAttempt?.call(n);
+      try {
+        stage = ObdConnectStage.link;
+        await steps.link(device);
+        stage = ObdConnectStage.setup;
+        await steps.setUp(device, timeout);
+        _device = fbp.BluetoothDevice.fromId(device.id);
+        _connectionStateController.add(ObdConnectionState.connected);
+        return;
+      } catch (e) {
+        await _clearHalfOpenLink(device, steps.clear);
+        if (n >= attempts) {
+          _connectionStateController.add(ObdConnectionState.error);
+          throw ObdConnectError(stage, e, attempts: n);
+        }
+        await Future.delayed(retryPause(retryDelay, n));
+      }
+    }
+  }
+
+  /// Set by a test to replace the BLE and set-up steps of [connect].
+  @visibleForTesting
+  ObdConnectSteps? connectStepsForTest;
+
+  ObdConnectSteps get _defaultConnectSteps => ObdConnectSteps(
+        link: (device) => fbp.BluetoothDevice.fromId(device.id).connect(),
+        setUp: (device, timeout) =>
+            openSession(deviceId: device.id, timeout: timeout),
+        clear: (device) => fbp.BluetoothDevice.fromId(device.id).disconnect(),
+      );
+
+  /// Drops the state of a failed [connect] try. Best effort: a failed
+  /// disconnect must not hide the connect error.
+  Future<void> _clearHalfOpenLink(
+    ObdDevice device,
+    Future<void> Function(ObdDevice device) clear,
+  ) async {
+    await _closeSession();
+    _device = null;
     try {
-      final bleDevice = fbp.BluetoothDevice.fromId(device.id);
-      await bleDevice.connect();
-      _device = bleDevice;
-      _connectionStateController.add(ObdConnectionState.connected);
-    } catch (e) {
-      _connectionStateController.add(ObdConnectionState.error);
-      rethrow;
+      await clear(device);
+    } catch (_) {
+      // Best effort, see above.
     }
   }
 
@@ -265,10 +367,21 @@ class Obd2Client {
   /// The result does not depend on how the caller configured the adapter: the
   /// read sets headers on (`ATH1`) and spaces on (`ATS1`). Afterwards the
   /// modes the caller last set through [sendRaw] are restored (best effort).
+  ///
+  /// A try is retried, up to [attempts] tries, when the reply is
+  /// `UNABLE TO CONNECT` or has no parseable VIN. The first request after
+  /// init often gets `UNABLE TO CONNECT` while the adapter searches for the
+  /// protocol (ATSP0). The pause before try n+1 is [retryDelay] times n.
+  /// [onAttempt] is called with each try number, starting at 1. A timeout is
+  /// not retried.
   Future<String?> readVin({
     String? deviceId,
     Duration timeout = const Duration(seconds: 15),
+    int attempts = defaultAttempts,
+    Duration retryDelay = defaultRetryDelay,
+    OnAttempt? onAttempt,
   }) {
+    assert(attempts >= 1);
     return _withElmSession(
       deviceId: deviceId,
       timeout: timeout,
@@ -278,14 +391,16 @@ class Obd2Client {
           // framing. Spaces on so the reply can be split into bytes.
           await send('ATH1');
           await send('ATS1');
-          var response = await send('0902');
-          // Seen on hardware: the first request after init often returns
-          // UNABLE TO CONNECT while the adapter searches for the protocol
-          // (ATSP0). A retry succeeds, so try once more before giving up.
-          if (response.contains('UNABLE TO CONNECT')) {
-            response = await send('0902');
+          for (var n = 1;; n++) {
+            onAttempt?.call(n);
+            final response = await send('0902');
+            final vin = response.contains('UNABLE TO CONNECT')
+                ? null
+                : parseVinResponse(response);
+            if (vin != null) return vin;
+            if (n >= attempts) return null;
+            await Future.delayed(retryPause(retryDelay, n));
           }
-          return parseVinResponse(response);
         } finally {
           await _restoreModes(send);
         }
@@ -305,21 +420,39 @@ class Obd2Client {
   /// A timeout gives [VehicleState.unknown], and the protocol is null, because
   /// the adapter may still send its late reply and that reply would be read as
   /// the answer to `ATDPN`. A dropped link throws.
+  ///
+  /// While the state is [VehicleState.adapterOnly], `0100` is sent again, up
+  /// to [attempts] times, with a pause of [retryDelay] times the failed try
+  /// number. The adapter often needs a few tries to find the protocol after
+  /// connect. A timeout is not retried. `ATDPN` is sent once, after the last
+  /// `0100`. [onAttempt] is called with each try number, starting at 1.
   Future<VehicleCheck> checkVehicle({
     String? deviceId,
     Duration timeout = const Duration(seconds: 15),
+    int attempts = defaultAttempts,
+    Duration retryDelay = defaultRetryDelay,
+    OnAttempt? onAttempt,
   }) {
+    assert(attempts >= 1);
     return _withElmSession(
       deviceId: deviceId,
       timeout: timeout,
       action: (send) async {
-        final String reply;
-        try {
-          reply = await send('0100', timeout: timeout);
-        } on TimeoutException {
-          return const VehicleCheck(VehicleState.unknown);
+        var n = 1;
+        VehicleState state;
+        while (true) {
+          onAttempt?.call(n);
+          final String reply;
+          try {
+            reply = await send('0100', timeout: timeout);
+          } on TimeoutException {
+            return const VehicleCheck(VehicleState.unknown);
+          }
+          state = classifyVehicleReply(reply);
+          if (state == VehicleState.vehicleOk || n >= attempts) break;
+          await Future.delayed(retryPause(retryDelay, n));
+          n++;
         }
-        final state = classifyVehicleReply(reply);
         final String? protocol;
         try {
           protocol = protocolFromReply(

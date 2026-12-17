@@ -1,5 +1,19 @@
 ## 0.2.0-dev (not released)
 
+* Retries for the first requests after connect (issue #8). Each takes
+  `attempts` (default 5) and `onAttempt(n)`, and waits `retryDelay` times the
+  failed try number between tries (`retryDelay` defaults to 1 s):
+  * `checkVehicle()` repeats `0100` while the state is `adapterOnly`, and stops
+    at `vehicleOk`. A timeout is not retried.
+  * `readVin()` retries on `UNABLE TO CONNECT` or no parseable VIN, in place of
+    the single retry. A timeout is not retried.
+  * `connect(device)` makes the BLE link and runs `openSession()` as one try.
+    A failed try drops the link before the next try. After the last try it
+    throws `ObdConnectError` with `stage` (`ObdConnectStage.link` or
+    `ObdConnectStage.setup`).
+* Behaviour change: `connect()` now also runs the ELM327 init. Calling
+  `openSession()` after it is harmless.
+
 * Added `Obd2Client.checkVehicle()`, which returns a `VehicleCheck` with a
   `VehicleState` (`vehicleOk`, `adapterOnly`, `unknown`) and the protocol the
   adapter settled on. It sends `0100` before `ATDPN`, because `ATDPN` sent

@@ -104,7 +104,9 @@ VINs). The raw adapter text is on the `exchanges` stream.
 on:
 
 ```dart
-final check = await client.checkVehicle();
+final check = await client.checkVehicle(
+  onAttempt: (n) => print('vehicle check, try $n'),
+);
 switch (check.state) {
   case VehicleState.vehicleOk:      // a vehicle ECU answered
   case VehicleState.adapterOnly:    // adapter answered, no vehicle (car off, etc.)
@@ -116,6 +118,38 @@ print(check.protocol); // raw ATDPN reply, for example "A3", or null
 It does not throw for "no vehicle". It throws only if the link drops. After a
 timeout the protocol is `null`, because a late reply to `0100` could otherwise
 be read as the `ATDPN` answer.
+
+The first requests after connect often fail while the adapter searches for a
+protocol. So `checkVehicle()` and `readVin()` retry on their own, and `connect()`
+retries the link and set-up:
+
+- `checkVehicle()` sends `0100` again while the state is `adapterOnly`, up to
+  `attempts` tries (default 5). It stops at the first `vehicleOk`. A timeout is
+  not retried.
+- `readVin()` retries when the reply is `UNABLE TO CONNECT` or has no parseable
+  VIN, up to `attempts` tries (default 5). A timeout is not retried. An
+  ambiguous VIN (several modules disagree) also gives no parseable VIN, so it is
+  retried too.
+- `connect()` makes the BLE link and runs `openSession()` as one try, up to
+  `attempts` tries (default 5). After a failed try it drops the link before the
+  next try. If every try fails it throws `ObdConnectError`, whose `stage` is
+  `ObdConnectStage.link` or `ObdConnectStage.setup`, so the app can choose its
+  message.
+
+Between tries the pause is `retryDelay` times the number of the try that
+failed (default 1 s, so 1 s, 2 s, 3 s, ...). Each call takes an `onAttempt`
+callback that gets each try number, starting at 1, for progress:
+
+```dart
+await client.connect(
+  device,
+  attempts: 5,
+  onAttempt: (n) => print('connecting, try $n'),
+);
+```
+
+`connect()` now runs the ELM327 init too, so calling `openSession()` right
+after it does nothing new.
 
 `scan()` lists only OBD-looking adapters by default (name, or an advertised
 OBD serial service). Pass `onlyObd: false` to list every device.
