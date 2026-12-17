@@ -428,26 +428,63 @@ class Obd2Client {
 
   /// Reads the stored (confirmed) diagnostic trouble codes, Mode 03.
   ///
-  /// Returns the codes from every module that answers, in the order they
-  /// arrive. A code reported by more than one module is listed once, so the
-  /// result does not say which module reported it. An empty list means no
-  /// module reported a code (`NO DATA`, or only `00 00` padding).
-  ///
-  /// Headers are switched on for the read, so CAN replies are split by module.
-  /// A CAN reply is read with a DTC count byte after the mode byte (ISO
-  /// 15765-4). KWP and headers-off replies are read without one. The count
-  /// byte is not yet checked on a CAN vehicle.
-  ///
-  /// Throws [StateError] if the adapter rejects the command (`?`), or if the
-  /// vehicle is not reached (`UNABLE TO CONNECT`) after [attempts] tries. This
-  /// is a throw, not an empty list, so "could not read" is never reported as
-  /// "no codes". A timeout is not retried. [onAttempt] is called with each try
-  /// number, starting at 1.
+  /// Returns the codes from every module that answers, each code once. An
+  /// empty list means no module reported a code (`NO DATA`, or only `00 00`
+  /// padding). Throws [StateError] if the adapter rejects the command or the
+  /// vehicle is not reached after [attempts] tries; see [_readDtcMode].
   Future<List<Dtc>> readStoredDtcs({
     String? deviceId,
     Duration timeout = const Duration(seconds: 15),
     int attempts = defaultAttempts,
     Duration retryDelay = defaultRetryDelay,
+    OnAttempt? onAttempt,
+  }) {
+    return _readDtcMode(
+      '03',
+      responseMode: 0x43,
+      deviceId: deviceId,
+      timeout: timeout,
+      attempts: attempts,
+      retryDelay: retryDelay,
+      onAttempt: onAttempt,
+    );
+  }
+
+  /// Reads the pending diagnostic trouble codes, Mode 07: faults seen on the
+  /// last drive cycle that are not yet confirmed. Same result and errors as
+  /// [readStoredDtcs].
+  Future<List<Dtc>> readPendingDtcs({
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+    int attempts = defaultAttempts,
+    Duration retryDelay = defaultRetryDelay,
+    OnAttempt? onAttempt,
+  }) {
+    return _readDtcMode(
+      '07',
+      responseMode: 0x47,
+      deviceId: deviceId,
+      timeout: timeout,
+      attempts: attempts,
+      retryDelay: retryDelay,
+      onAttempt: onAttempt,
+    );
+  }
+
+  /// Shared body of the DTC reads (Modes 03, 07, 0A). Runs one request with
+  /// headers on and decodes the codes.
+  ///
+  /// Headers are switched on so CAN replies are split by module. A CAN reply
+  /// has a DTC count byte after the mode byte (ISO 15765-4); KWP and
+  /// headers-off replies do not. The count byte is not yet checked on a real
+  /// CAN vehicle.
+  Future<List<Dtc>> _readDtcMode(
+    String cmd, {
+    required int responseMode,
+    required String? deviceId,
+    required Duration timeout,
+    required int attempts,
+    required Duration retryDelay,
     OnAttempt? onAttempt,
   }) {
     assert(attempts >= 1);
@@ -457,8 +494,8 @@ class Obd2Client {
       action: (send) async {
         final replies = await _requestMode(
           send,
-          '03',
-          responseMode: 0x43,
+          cmd,
+          responseMode: responseMode,
           attempts: attempts,
           retryDelay: retryDelay,
           onAttempt: onAttempt,
