@@ -208,6 +208,10 @@ class _TesterHomePageState extends State<TesterHomePage> {
           sorted.map((p) => '0x${p.toRadixString(16).padLeft(2, '0').toUpperCase()}').join(', ');
       return '${pids.length} supported: $list';
     }),
+    _Operation('Mode 03', 'Read stored DTCs', (client) async {
+      final codes = await client.readStoredDtcs();
+      return codes.isEmpty ? 'No stored codes' : codes.join(', ');
+    }),
   ];
 
   final List<_Operation> _pidOperations = [];
