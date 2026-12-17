@@ -5,6 +5,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart' as fbp;
 
 import 'obd_adapter_filter.dart';
 import 'obd_adapter_profile.dart';
+import 'obd_control.dart';
 import 'obd_device.dart';
 import 'obd_dtc.dart';
 import 'obd_freeze_frame.dart';
@@ -511,6 +512,68 @@ class Obd2Client {
           onAttempt: onAttempt,
         );
         return testResultsFromReplies(replies, mid: mid);
+      },
+    );
+  }
+
+  /// Asks the vehicle to run a control test or change a component's state,
+  /// Mode 08 (bidirectional control). Examples are switching a solenoid on for
+  /// a test, or running an EVAP test. Which [tid] and [data] are valid depends
+  /// on the vehicle.
+  ///
+  /// **This changes the vehicle.** The component may move or switch while the
+  /// request is active, and some controls need the engine off or in park.
+  /// Never use this for reading. Pass [allowDangerous] as `true` to run it;
+  /// otherwise this throws [ArgumentError] before anything is sent.
+  ///
+  /// Returns one [ComponentControlResult] per module that answers. Empty when
+  /// there is no reply (`NO DATA`). Retries and errors work as in
+  /// [readStoredDtcs]. Checked against fake replies only; not run on a vehicle.
+  Future<List<ComponentControlResult>> controlComponent({
+    required int tid,
+    List<int> data = const [],
+    required bool allowDangerous,
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+    int attempts = defaultAttempts,
+    Duration retryDelay = defaultRetryDelay,
+    OnAttempt? onAttempt,
+  }) async {
+    if (!allowDangerous) {
+      throw ArgumentError.value(
+        allowDangerous,
+        'allowDangerous',
+        'Mode 08 changes the vehicle. Pass allowDangerous: true to run it.',
+      );
+    }
+    RangeError.checkValueInInterval(tid, 0, 0xFF, 'tid');
+    for (final b in data) {
+      RangeError.checkValueInInterval(b, 0, 0xFF, 'data');
+    }
+    assert(attempts >= 1);
+    String hex(int b) => b.toRadixString(16).padLeft(2, '0').toUpperCase();
+    final cmd = '08${hex(tid)}${data.map(hex).join()}';
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: (send) async {
+        final replies = await _requestMode(
+          send,
+          cmd,
+          responseMode: 0x48,
+          attempts: attempts,
+          retryDelay: retryDelay,
+          onAttempt: onAttempt,
+        );
+        return [
+          for (final reply in replies)
+            if (reply.bytes.length >= 2 && reply.bytes[1] == tid)
+              ComponentControlResult(
+                canId: reply.canId,
+                tid: tid,
+                bytes: reply.bytes.sublist(2),
+              ),
+        ];
       },
     );
   }

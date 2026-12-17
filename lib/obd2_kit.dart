@@ -26,3 +26,4 @@ export 'src/obd_dtc.dart' show Dtc, decodeDtcPairs;
 export 'src/obd_freeze_frame.dart' show FreezeFrame;
 export 'src/obd_o2_monitor.dart' show O2MonitorResult;
 export 'src/obd_test_results.dart' show TestResult;
+export 'src/obd_control.dart' show ComponentControlResult;

@@ -37,6 +37,14 @@
   `TestResult`s (CAN): TID, component ID, and the raw value with its min and
   max. `passed` compares the raw values, so no unit scaling is needed. Values
   are not scaled into units. Throws `RangeError` for a MID outside 0-255.
+* Added `Obd2Client.controlComponent({tid, data, allowDangerous})` (Mode 08,
+  issue #2). **It changes the vehicle**: a component may move or switch while
+  the request is active. It throws `ArgumentError` unless `allowDangerous` is
+  `true`, and it is never on a read path. It returns one
+  `ComponentControlResult` per module (raw bytes after `48 <tid>`). Checked
+  against fake replies only. The debug control server has `POST /control`,
+  which refuses unless the request sets `allowDangerous`, and it refuses a raw
+  `08` command the same way. The example app has no card for it.
 * Added `AdapterProfile.parse(json)` (issue #14). It returns a `ProfileCheck`
   with the profile or a list of `ProfileProblem`s, each with a field path. It
   never throws. It checks the size (64 KB), the JSON syntax, the schema

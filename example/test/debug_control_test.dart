@@ -62,4 +62,32 @@ void main() {
       expect(entry.escaped, '"OK\\r\\r>"');
     });
   });
+
+  group('Mode 08 from the debug server', () {
+    test('a raw 08 command is refused without allowDangerous', () {
+      expect(isDangerousCommand('08 01'), isTrue);
+      expect(isDangerousCommand('0801'), isTrue);
+    });
+
+    test('parseControlRequest reads tid and data', () {
+      final r = parseControlRequest({'tid': 1, 'data': [2, 3]});
+      expect(r.tid, 1);
+      expect(r.data, [2, 3]);
+    });
+
+    test('parseControlRequest defaults data to empty', () {
+      expect(parseControlRequest({'tid': 1}).data, isEmpty);
+    });
+
+    test('parseControlRequest rejects a bad tid or data byte', () {
+      expect(() => parseControlRequest({'tid': 256}),
+          throwsA(isA<FormatException>()));
+      expect(() => parseControlRequest({'tid': '01'}),
+          throwsA(isA<FormatException>()));
+      expect(() => parseControlRequest({'tid': 1, 'data': [300]}),
+          throwsA(isA<FormatException>()));
+      expect(() => parseControlRequest({'tid': 1, 'data': 'x'}),
+          throwsA(isA<FormatException>()));
+    });
+  });
 }
