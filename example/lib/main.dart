@@ -222,6 +222,17 @@ class _TesterHomePageState extends State<TesterHomePage> {
     }),
   ];
 
+  /// Changes the vehicle, so no card shows it. Only the debug control server
+  /// can run it, and only with `allowDangerous` (see `dangerousOperations`).
+  late final List<_Operation> _debugOnlyOperations = [
+    _Operation('Mode 04', 'Clear stored DTCs', (client) async {
+      final acked = await client.clearDtcs(confirm: true);
+      return acked == 0
+          ? 'No module acknowledged the clear'
+          : '$acked module(s) acknowledged the clear';
+    }),
+  ];
+
   final List<_Operation> _pidOperations = [];
   final List<_Operation> _unregisteredPidOperations = [];
 
@@ -323,7 +334,9 @@ class _TesterHomePageState extends State<TesterHomePage> {
 
   /// Runs the function card with this description, as the card's button does.
   Future<String> _runOperationByName(String name) async {
-    final op = _operations.where((o) => o.description == name).firstOrNull;
+    final op = [..._operations, ..._debugOnlyOperations]
+        .where((o) => o.description == name)
+        .firstOrNull;
     if (op == null) throw ArgumentError('no function named "$name"');
     await _runOperation(op);
     return op.result ?? '';

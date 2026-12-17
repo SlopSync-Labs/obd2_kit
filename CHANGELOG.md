@@ -16,6 +16,12 @@
 * Added `Obd2Client.readPermanentDtcs()` (Mode 0A, issue #2): permanent codes,
   which a clear does not erase. Only CAN-era vehicles answer, so older cars
   give an empty list. The example app has a "Read permanent DTCs" card.
+* Added `Obd2Client.clearDtcs({confirm})` (Mode 04, issue #2). It clears the
+  codes, freeze frame data and readiness monitors on the vehicle, so it needs
+  `confirm: true` or it throws `ArgumentError` before sending anything. It
+  returns how many modules acknowledged the clear. The debug control server
+  refuses it unless the request sets `allowDangerous`. It has no card in the
+  example app.
 * Added `AdapterProfile.parse(json)` (issue #14). It returns a `ProfileCheck`
   with the profile or a list of `ProfileProblem`s, each with a field path. It
   never throws. It checks the size (64 KB), the JSON syntax, the schema
