@@ -314,6 +314,7 @@ class _TesterHomePageState extends State<TesterHomePage> {
         runOperation: _runOperationByName,
         connect: (id) => _connect(ObdDevice(id: id, platformName: id)),
         disconnect: _disconnect,
+        control: _controlFromDebug,
       ),
     );
     _debugControl.liveExchanges.listen((entry) {
@@ -346,6 +347,18 @@ class _TesterHomePageState extends State<TesterHomePage> {
     } finally {
       if (mounted) setState(() => _rawSending = false);
     }
+  }
+
+  /// Runs a Mode 08 control test from the debug control server. The server
+  /// checks `allowDangerous` before calling this.
+  Future<String> _controlFromDebug(int tid, List<int> data) async {
+    final results = await _client.controlComponent(
+      tid: tid,
+      data: data,
+      allowDangerous: true,
+    );
+    if (results.isEmpty) return 'No reply';
+    return results.map((r) => r.toString()).join('\n');
   }
 
   /// Runs the function card with this description, as the card's button does.

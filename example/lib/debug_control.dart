@@ -67,10 +67,11 @@ class ExchangeLog {
 }
 
 /// Commands the server refuses unless the request sets `allowDangerous`.
-/// `ATZ` resets the adapter, and Mode 04 clears trouble codes on the car.
+/// `ATZ` resets the adapter, Mode 04 clears trouble codes, and Mode 08 changes
+/// components on the car.
 bool isDangerousCommand(String cmd) {
   final c = cmd.toUpperCase().replaceAll(' ', '');
-  return c.startsWith('ATZ') || c.startsWith('04');
+  return c.startsWith('ATZ') || c.startsWith('04') || c.startsWith('08');
 }
 
 /// Function names (the `op` of `/run`) the server refuses unless the request
@@ -88,6 +89,7 @@ class DebugControlActions {
     required this.runOperation,
     required this.connect,
     required this.disconnect,
+    required this.control,
   });
 
   /// Sends one raw command and returns the reply text.
@@ -98,6 +100,28 @@ class DebugControlActions {
 
   final Future<void> Function(String deviceId) connect;
   final Future<void> Function() disconnect;
+
+  /// Runs a Mode 08 control test. Only reached with `allowDangerous`.
+  final Future<String> Function(int tid, List<int> data) control;
+}
+
+/// Reads a `/control` body: `tid` (0-255) and `data` (a list of 0-255 bytes,
+/// optional). Throws [FormatException] for anything else.
+({int tid, List<int> data}) parseControlRequest(Map<String, Object?> body) {
+  final tid = body['tid'];
+  if (tid is! int || tid < 0 || tid > 0xFF) {
+    throw const FormatException('tid must be an integer 0-255');
+  }
+  final raw = body['data'] ?? const <Object?>[];
+  if (raw is! List) throw const FormatException('data must be a list');
+  final data = <int>[];
+  for (final b in raw) {
+    if (b is! int || b < 0 || b > 0xFF) {
+      throw const FormatException('each data byte must be an integer 0-255');
+    }
+    data.add(b);
+  }
+  return (tid: tid, data: data);
 }
 
 /// A small HTTP server for driving the app from a terminal. Debug builds only;
@@ -191,6 +215,22 @@ class DebugControl {
         } on ObdTimeout catch (e) {
           return await _json(req, 200, {'reply': '', 'timedOut': true, 'error': '$e'});
         }
+      }
+      if (method == 'POST' && path == '/control') {
+        final body = await _body(req);
+        if (body['allowDangerous'] != true) {
+          return await _json(req, 403, {
+            'error': 'Mode 08 changes the vehicle. Send "allowDangerous": true to run it.',
+          });
+        }
+        final ({int tid, List<int> data}) request;
+        try {
+          request = parseControlRequest(body);
+        } on FormatException catch (e) {
+          return await _json(req, 400, {'error': e.message});
+        }
+        final result = await actions.control(request.tid, request.data);
+        return await _json(req, 200, {'result': result});
       }
       if (method == 'POST' && path == '/run') {
         final body = await _body(req);
