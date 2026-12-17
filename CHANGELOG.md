@@ -1,5 +1,9 @@
 ## 0.2.0-dev (not released)
 
+* Added `decodeVinOnline(vin)` (issue #28): opt-in VIN decode through NHTSA
+  vPIC, returning a `VinDecode`. Sends the VIN and nothing else. Also added
+  `isLookupVin(vin)` and `VinDecodeException`. Not run against the live API
+  in tests.
 * Added `Obd2Client.readBatteryVoltage({deviceId, timeout})` (issue #22). It
   sends `ATRV` and returns volts as a `double`, or `null` for `?`, `NO DATA`,
   an empty reply or a timeout (it does not throw for those). The parser is

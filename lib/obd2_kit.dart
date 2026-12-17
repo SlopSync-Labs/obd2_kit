@@ -27,3 +27,5 @@ export 'src/obd_freeze_frame.dart' show FreezeFrame;
 export 'src/obd_o2_monitor.dart' show O2MonitorResult;
 export 'src/obd_test_results.dart' show TestResult;
 export 'src/obd_control.dart' show ComponentControlResult;
+export 'src/obd_vin_decode.dart'
+    show VinDecode, VinDecodeException, VinFetch, decodeVinOnline, isLookupVin;

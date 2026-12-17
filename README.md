@@ -222,6 +222,28 @@ returns a `ProfileCheck`: the profile when it is valid, otherwise a list of
 Maintainers can run the same check from the command line:
 `dart run obd2_kit:check_profile <file>`.
 
+### Online VIN decode
+
+`decodeVinOnline(vin)` looks up a VIN on NHTSA's public vPIC API and returns
+make, model, model year, trim, body class, engine, fuel type and plant
+country. It is opt-in and never runs on its own: nothing in the library calls
+it, including `readVin()`.
+
+**The call sends the VIN to NHTSA, and only the VIN.** No device ID, adapter
+details or other data is sent. vPIC covers US-market vehicles, so some
+European VINs return little or nothing.
+
+```dart
+final vin = await client.readVin();
+if (vin != null && isLookupVin(vin)) {
+  final decoded = await decodeVinOnline(vin);
+  print('${decoded.make} ${decoded.model} ${decoded.modelYear}');
+}
+```
+
+A malformed VIN throws `ArgumentError` before any request. Network failures,
+timeouts and unusable replies throw `VinDecodeException` with a short message.
+
 ## Example app
 
 `example/` is a small Android tester app — a list of every supported
