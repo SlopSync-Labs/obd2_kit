@@ -1,15 +1,18 @@
 # obd2_kit — project notes
 
 ## What this is
+
 A minimal, dependency-light Dart/Flutter library for OBD-II over BLE with
 ELM327-compatible adapters. It covers the BLE link, ELM327 init, VIN (Mode 09),
 Mode 01 PID data, stored/pending/permanent codes and related modes, battery
 voltage, adapter profiles, and opt-in online VIN decode. `example/` is a
 Flutter app that exercises the library.
-License: MIT. Public repo: https://github.com/SlopSync-Labs/obd2_kit
+License: MIT. Public repo: <https://github.com/SlopSync-Labs/obd2_kit>
 
 ## Layout
+
 Library (`lib/`):
+
 - `lib/obd2_kit.dart` — public entry point and exports.
 - `lib/src/obd_client.dart` — `Obd2Client`: connect, ELM327 init, requests, retries, VIN and PID parsing.
 - `lib/src/obd_device.dart` — `ObdDevice`.
@@ -31,6 +34,7 @@ Library (`lib/`):
 - `lib/src/obd_profile_filename.dart` — profile file name rule.
 
 Other:
+
 - `README.md` — pub.dev landing page. Method details belong in dartdoc.
 - `doc/connection.md` — retries, defaults, `connect` stages, `readVin` and `checkVehicle` behaviour.
 - `bin/check_profile.dart` — `dart run obd2_kit:check_profile <file>`. Declared under `executables:` in `pubspec.yaml`.
@@ -40,11 +44,13 @@ Other:
 - `example/lib/debug_control.dart` — debug-only HTTP control server on `127.0.0.1:8765` (via `adb forward`). Refuses `ATZ`, Mode 04 and `controlComponent` unless `allowDangerous` is set. Pure helpers tested in `example/test/debug_control_test.dart`.
 
 ## Commands
+
 - Library tests: `flutter test` (from repo root)
 - Analyze: `flutter analyze` (from repo root and from `example/`)
 - Example debug build: `cd example && flutter build apk --debug`
 
 ## Conventions
+
 - Keep the library dependency-light. Add a dependency only with a clear reason.
 - Commits: no `Co-Authored-By` trailer (per Jason's global rule).
 - Default branch is `main`. Merges into `main` need Jason's OK.
@@ -55,6 +61,7 @@ Other:
 ## Current state
 
 ### Release 0.2.0
+
 - `release/0.2.0` has all of the work listed in the running log. None of it is on `main`.
 - Merging to `main` and tagging `v0.2.0` need Jason's OK.
 - Dev tag `v0.2.0-dev` is at `a65a67b` (PR #19). It is behind `release/0.2.0` and has not moved since.
@@ -62,6 +69,7 @@ Other:
 - `CHANGELOG.md` still has the per-feature `## 0.2.0-dev (not released)` section, written before the release-time rule. At release it is replaced by one `0.2.0` entry from the merged work.
 
 ### Verification status
+
 - Checked on hardware (Pixel, VEEPEAK adapter, KWP car): connect and `ATRV`, the VIN read with its retry, the car-on connect, Copy JSON, Save to file, and the landscape layout.
 - Not yet on hardware: the `connect` retry path (it has only run on the first try) and the `checkVehicle` retry; Modes 02–08 and 0A, checked against fake adapters only; `decodeVinOnline` against the live NHTSA API. `readVin`'s retry was seen on the Pixel (12-16).
 - Not yet confirmed: the on-screen VIN. The parsed VIN was checked against the phone log. The CAN reply count byte in Mode 03 is unverified on a CAN car. Mode 05 layout was not checked against a spec.
@@ -69,18 +77,21 @@ Other:
 - Known, unexplained: once, a failed `readVin` on the Pixel did not restore headers off (`ATH0`). It has not recurred.
 
 ### Analyze and build
+
 - `flutter analyze` shows 4 info-level deprecation notes, all `package:flutter/material.dart` in `example/lib/`. Anything else is new.
 - Example Android build: Gradle 9.3.1 and AGP 9.1.1, the Flutter 3.50.3 minimums. Flutter warns Gradle 9.3.1 will soon be unsupported and recommends 9.5.0 or newer. Not yet upgraded.
 - `example/pubspec.lock` is committed (app). The root `pubspec.lock` stays ignored (package).
 - `example/lib/main.dart` logs every exchange with `debugPrint` (`OBD "cmd" -> "reply"`). Remove or keep before merging to `main`.
 
 ### Open decisions
+
 - Merge `release/0.2.0` into `main` and tag `v0.2.0`. Needs Jason's OK.
 - `adapter_profiles/README.md` says the folder is not part of the published package. The running log records Jason's decision that it ships in the pub archive, and there is no `.pubignore`, so it does ship. One of these needs to change.
 - Whether the `debugPrint` exchange log stays in `example/lib/main.dart`.
 - Whether to upgrade Gradle to 9.5.0 or newer.
 
 ## Running log
+
 - 2026-12-15: Initial commit (`obd2_kit` library and example app) pushed to `SlopSync-Labs/obd2_kit`. Gradle and AGP bumped to meet Flutter minimums. Added `/build/` ignore to `example/android/.gitignore`. Branch renamed `master` → `main`.
 - Same day: added `CLAUDE.md` and committed `example/pubspec.lock`, pushed to `main`.
 - Same day: started release `0.2.0` on `release/0.2.0` (renamed from `release/0.3.0`, which was never used). Version set to `0.2.0`.
