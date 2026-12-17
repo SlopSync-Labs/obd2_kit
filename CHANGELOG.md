@@ -1,5 +1,14 @@
 ## 0.2.0-dev (not released)
 
+* Added `AdapterProfile.parse(json)` (issue #14). It returns a `ProfileCheck`
+  with the profile or a list of `ProfileProblem`s, each with a field path. It
+  never throws. It checks the size (64 KB), the JSON syntax, the schema
+  version, field types, UUID shapes, and privacy: a VIN, a Bluetooth address,
+  or a device UUID is an error. Unknown fields are notes.
+* Example app: the Adapter profile screen has a Copy JSON button. It copies the
+  profile as indented JSON, after the privacy check passes.
+* Added `dart run obd2_kit:check_profile <file>` for maintainers. It prints OK
+  or the problems, and exits 0, 1, or 2.
 * Added `Obd2Client.captureProfile({deviceId})` (issue #11). It returns an
   `AdapterProfile` with `toJson()` (carries `schemaVersion`) and `toText()`.
   It records the BLE layout, `ATI` / `AT@1` / `ATRV` (and `STDI` / `STI` where
