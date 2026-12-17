@@ -496,6 +496,55 @@ class Obd2Client {
     );
   }
 
+  /// Clears the stored diagnostic trouble codes, the freeze frame data and the
+  /// readiness monitor results on the vehicle, Mode 04.
+  ///
+  /// This changes the vehicle's diagnostic state. The codes come back if the
+  /// faults are still present, and readiness monitors restart, so an emissions
+  /// test may fail until they complete again. It is never run on a read path.
+  /// Pass [confirm] as `true` to run it; anything else throws
+  /// [ArgumentError] before any command is sent.
+  ///
+  /// Returns the number of modules that acknowledged the clear (`44` reply).
+  /// Zero means no module answered: nothing was confirmed as cleared.
+  ///
+  /// A `UNABLE TO CONNECT` reply is retried, since the command never reached
+  /// the vehicle. A timeout is not retried. Throws [StateError] if the adapter
+  /// rejects the command (`?`). Applies to CAN, KWP and legacy protocols.
+  Future<int> clearDtcs({
+    String? deviceId,
+    bool confirm = false,
+    Duration timeout = const Duration(seconds: 15),
+    int attempts = defaultAttempts,
+    Duration retryDelay = defaultRetryDelay,
+    OnAttempt? onAttempt,
+  }) async {
+    if (!confirm) {
+      throw ArgumentError.value(
+        confirm,
+        'confirm',
+        'Mode 04 clears trouble codes and freeze frame data on the vehicle. '
+            'Pass confirm: true to run it.',
+      );
+    }
+    assert(attempts >= 1);
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: (send) async {
+        final replies = await _requestMode(
+          send,
+          '04',
+          responseMode: 0x44,
+          attempts: attempts,
+          retryDelay: retryDelay,
+          onAttempt: onAttempt,
+        );
+        return replies.length;
+      },
+    );
+  }
+
   /// Shared body of the DTC reads (Modes 03, 07, 0A). Runs one request with
   /// headers on and decodes the codes.
   ///

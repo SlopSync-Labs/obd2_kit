@@ -73,6 +73,14 @@ bool isDangerousCommand(String cmd) {
   return c.startsWith('ATZ') || c.startsWith('04');
 }
 
+/// Function names (the `op` of `/run`) the server refuses unless the request
+/// sets `allowDangerous`. These change the vehicle's diagnostic state.
+const dangerousOperations = {'Clear stored DTCs'};
+
+/// True if running the function [name] changes the vehicle and needs
+/// `allowDangerous` on the request.
+bool isDangerousOperation(String name) => dangerousOperations.contains(name);
+
 /// Callbacks into the app, so the server runs the same code the UI runs.
 class DebugControlActions {
   const DebugControlActions({
@@ -188,6 +196,11 @@ class DebugControl {
         final body = await _body(req);
         final name = body['op'] as String?;
         if (name == null) return await _json(req, 400, {'error': 'missing op'});
+        if (isDangerousOperation(name) && body['allowDangerous'] != true) {
+          return await _json(req, 400, {
+            'error': '$name is refused. Send "allowDangerous": true to run it.',
+          });
+        }
         final result = await actions.runOperation(name);
         return await _json(req, 200, {'result': result});
       }
