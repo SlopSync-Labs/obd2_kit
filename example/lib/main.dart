@@ -8,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'debug_control.dart';
 import 'nhtsa_service.dart';
+import 'profile_screen.dart';
 import 'raw_commands.dart';
 import 'settings.dart';
 
@@ -134,8 +135,37 @@ class TesterHomePage extends StatefulWidget {
   State<TesterHomePage> createState() => _TesterHomePageState();
 }
 
+/// Items in the home page menu.
+enum _HomeMenuItem { adapterProfile, settings }
+
 class _TesterHomePageState extends State<TesterHomePage> {
   final _client = Obd2Client();
+
+  void _onMenuSelected(_HomeMenuItem item) {
+    switch (item) {
+      case _HomeMenuItem.adapterProfile:
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ProfileScreen(
+              client: _client,
+              deviceId: _selectedDevice?.id,
+            ),
+          ),
+        );
+      case _HomeMenuItem.settings:
+        showModalBottomSheet(
+          context: context,
+          builder: (context) => SettingsSheet(
+            themeMode: widget.themeMode,
+            onThemeModeChanged: widget.onThemeModeChanged,
+            pollInterval: widget.pollInterval,
+            onPollIntervalChanged: widget.onPollIntervalChanged,
+            showRaw: widget.showRaw,
+            onShowRawChanged: widget.onShowRawChanged,
+          ),
+        );
+    }
+  }
 
   final List<ObdDevice> _devices = [];
   ObdDevice? _selectedDevice;
@@ -596,19 +626,20 @@ class _TesterHomePageState extends State<TesterHomePage> {
       appBar: AppBar(
         title: const Text('OBD2 Kit'),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.settings),
-            onPressed: () => showModalBottomSheet(
-              context: context,
-              builder: (context) => SettingsSheet(
-                themeMode: widget.themeMode,
-                onThemeModeChanged: widget.onThemeModeChanged,
-                pollInterval: widget.pollInterval,
-                onPollIntervalChanged: widget.onPollIntervalChanged,
-                showRaw: widget.showRaw,
-                onShowRawChanged: widget.onShowRawChanged,
+          PopupMenuButton<_HomeMenuItem>(
+            tooltip: 'Menu',
+            onSelected: (item) => _onMenuSelected(item),
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: _HomeMenuItem.adapterProfile,
+                enabled: connected,
+                child: const Text('Adapter profile'),
               ),
-            ),
+              const PopupMenuItem(
+                value: _HomeMenuItem.settings,
+                child: Text('Settings'),
+              ),
+            ],
           ),
         ],
       ),
