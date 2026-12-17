@@ -33,6 +33,27 @@ Quotes and escapes make hidden characters visible. To follow it:
 adb logcat | grep "OBD "
 ```
 
+## Driving the app from a terminal (debug builds)
+
+A debug build runs a small HTTP server on the phone, at `127.0.0.1:8765`. It is
+reachable from the Mac only through USB:
+
+```sh
+adb forward tcp:8765 tcp:8765
+curl localhost:8765/state
+curl -X POST localhost:8765/raw -d '{"cmd":"ATRV"}'
+curl -N localhost:8765/events   # live exchanges, one JSON line each
+```
+
+Endpoints: `GET /state`, `GET /log?since=N`, `GET /events` (server-sent
+events), `POST /scan {seconds}`, `POST /connect {id}`, `POST /disconnect`,
+`POST /raw {cmd, timeoutMs}`, `POST /run {op}` (for example
+`{"op":"Read VIN"}`).
+
+`ATZ` and Mode 04 (clear codes) are refused unless the body has
+`"allowDangerous": true`. The app's "Live traffic (debug)" card shows the same
+exchanges, newest at the bottom. The server is not in release builds.
+
 ## Raw command box
 
 The box sits between the connection card and the function list. It sends one

@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:obd2_kit/obd2_kit.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'debug_control.dart';
 import 'nhtsa_service.dart';
 import 'raw_commands.dart';
 import 'settings.dart';
@@ -145,6 +147,11 @@ class _TesterHomePageState extends State<TesterHomePage> {
   bool _rawSending = false;
   String? _rawResult;
 
+  // Debug only: a terminal can drive the app (see debug_control.dart), and
+  // the traffic card shows the latest exchanges, from either side.
+  late final DebugControl _debugControl;
+  final List<ExchangeEntry> _liveTraffic = [];
+
   late final List<_Operation> _operations = [
     _Operation('Mode 09, PID 0x02', 'Read VIN', (client) async {
       final vin = await client.readVin();
@@ -229,6 +236,76 @@ class _TesterHomePageState extends State<TesterHomePage> {
         '${e.timedOut ? ' (timed out)' : ''}',
       );
     });
+    _debugControl = DebugControl(
+      _client,
+      DebugControlActions(
+        raw: _rawFromControl,
+        runOperation: _runOperationByName,
+        connect: (id) => _connect(ObdDevice(id: id, platformName: id)),
+        disconnect: _disconnect,
+      ),
+    );
+    _debugControl.liveExchanges.listen((entry) {
+      if (!mounted) return;
+      setState(() {
+        _liveTraffic.add(entry);
+        if (_liveTraffic.length > 50) _liveTraffic.removeAt(0);
+      });
+    });
+    _debugControl.start();
+  }
+
+  /// Raw command sent by the debug server. Shows it in the raw box too, so the
+  /// phone matches what the terminal sent.
+  Future<String> _rawFromControl(String cmd, Duration timeout) async {
+    if (mounted) {
+      setState(() {
+        _rawController.text = cmd;
+        _rawSending = true;
+        _rawResult = null;
+      });
+    }
+    try {
+      final reply = await _client.sendRaw(cmd, timeout: timeout);
+      if (mounted) setState(() => _rawResult = 'Reply:\n$reply\n\nEscaped:\n${jsonEncode(reply)}');
+      return reply;
+    } catch (e) {
+      if (mounted) setState(() => _rawResult = 'Error: $e');
+      rethrow;
+    } finally {
+      if (mounted) setState(() => _rawSending = false);
+    }
+  }
+
+  /// Runs the function card with this description, as the card's button does.
+  Future<String> _runOperationByName(String name) async {
+    final op = _operations.where((o) => o.description == name).firstOrNull;
+    if (op == null) throw ArgumentError('no function named "$name"');
+    await _runOperation(op);
+    return op.result ?? '';
+  }
+
+  /// Traffic from the last 50 exchanges, newest at the bottom. Debug builds only.
+  Widget _buildLiveTrafficCard() {
+    final theme = Theme.of(context);
+    final shown = _liveTraffic.reversed.take(50).toList().reversed.toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Live traffic (debug)', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        if (shown.isEmpty)
+          const Text('No commands yet. Send one, or drive the app from a terminal.')
+        else
+          for (final e in shown)
+            Text(
+              '${e.time.toIso8601String().substring(11, 23)}  '
+              '${jsonEncode(e.command)} -> ${e.escaped}'
+              '${e.timedOut ? '  (timed out)' : ''}',
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            ),
+      ],
+    );
   }
 
   void _cancelAllWatches() {
@@ -262,6 +339,7 @@ class _TesterHomePageState extends State<TesterHomePage> {
   @override
   void dispose() {
     _cancelAllWatches();
+    _debugControl.stop();
     _rawController.dispose();
     _client.dispose();
     super.dispose();
@@ -548,6 +626,10 @@ class _TesterHomePageState extends State<TesterHomePage> {
           const Divider(height: 32),
           _buildRawCommandCard(connected),
           const Divider(height: 32),
+          if (kDebugMode) ...[
+            _buildLiveTrafficCard(),
+            const Divider(height: 32),
+          ],
           Text('Functions', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           for (final op in _operations) _buildOperationCard(op, connected),
