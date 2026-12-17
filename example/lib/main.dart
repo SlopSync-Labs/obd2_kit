@@ -220,6 +220,12 @@ class _TesterHomePageState extends State<TesterHomePage> {
       final codes = await client.readPermanentDtcs();
       return codes.isEmpty ? 'No permanent codes' : codes.join(', ');
     }),
+    _Operation('Mode 02', 'Read freeze frame', (client) async {
+      final dtc = await client.readFreezeFrameDtc();
+      final rpm = await client.readFreezeFrame(pid: 0x0C);
+      final rpmText = rpm?.reading?.toString() ?? 'no RPM in freeze frame';
+      return 'Stored with: ${dtc ?? 'no code'}\n$rpmText';
+    }),
   ];
 
   /// Changes the vehicle, so no card shows it. Only the debug control server

@@ -22,6 +22,12 @@
   returns how many modules acknowledged the clear. The debug control server
   refuses it unless the request sets `allowDangerous`. It has no card in the
   example app.
+* Added `Obd2Client.readFreezeFrame({pid, frame})` (Mode 02, issue #2). It
+  returns a `FreezeFrame` (raw data, and the decoded value for PIDs in the
+  Mode 01 registry), or null when no freeze frame is stored. It throws
+  `RangeError` for a PID or frame outside 0-255. `readFreezeFrameDtc()` returns
+  the code that set the frame (PID 02), or null. When several modules answer,
+  the first match is used. Checked against CAN replies in tests only.
 * Added `AdapterProfile.parse(json)` (issue #14). It returns a `ProfileCheck`
   with the profile or a list of `ProfileProblem`s, each with a field path. It
   never throws. It checks the size (64 KB), the JSON syntax, the schema
