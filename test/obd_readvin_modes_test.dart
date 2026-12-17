@@ -288,7 +288,7 @@ void main() {
         headersOffLines: _headersOffLines,
       );
       await client.attachTestSession(adapter.send);
-      expect(await client.readVin(), isNull);
+      expect(await client.readVin(retryDelay: Duration.zero), isNull);
     });
 
     test('unparseable reply returns null', () async {
@@ -299,7 +299,60 @@ void main() {
         headersOffLines: _headersOffLines,
       );
       await client.attachTestSession(adapter.send);
-      expect(await client.readVin(), isNull);
+      expect(await client.readVin(retryDelay: Duration.zero), isNull);
+    });
+  });
+
+  group('readVin retries', () {
+    test('UNABLE TO CONNECT, then the VIN: returns it on try 2', () async {
+      final adapter = _scenarios.first.make();
+      var unableLeft = 1;
+      await client.attachTestSession((cmd, {timeout}) async {
+        if (cmd == '0902' && unableLeft-- > 0) return 'UNABLE TO CONNECT\r\n>';
+        return adapter.send(cmd, timeout: timeout);
+      });
+      final tries = <int>[];
+
+      expect(
+        await client.readVin(retryDelay: Duration.zero, onAttempt: tries.add),
+        fakeVin,
+      );
+
+      expect(tries, [1, 2]);
+      // The modes are still restored once, after the last try.
+      expect(adapter.log.sublist(adapter.log.length - 2), ['ATH0', 'ATS1']);
+    });
+
+    test('UNABLE TO CONNECT on every try: gives null after attempts', () async {
+      var reads = 0;
+      await client.attachTestSession((cmd, {timeout}) async {
+        if (cmd == '0902') {
+          reads++;
+          return 'UNABLE TO CONNECT\r\n>';
+        }
+        return 'OK\r\r>';
+      });
+
+      expect(await client.readVin(attempts: 3, retryDelay: Duration.zero),
+          isNull);
+      expect(reads, 3);
+    });
+
+    test('a timeout is not retried', () async {
+      var reads = 0;
+      await client.attachTestSession((cmd, {timeout}) async {
+        if (cmd == '0902') {
+          reads++;
+          throw TimeoutException('no reply', timeout);
+        }
+        return 'OK\r\r>';
+      });
+
+      await expectLater(
+        client.readVin(retryDelay: Duration.zero),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(reads, 1);
     });
   });
 
