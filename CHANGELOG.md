@@ -7,6 +7,14 @@
   or a device UUID is an error. Unknown fields are notes.
 * Example app: the Adapter profile screen has a Copy JSON button. It copies the
   profile as indented JSON, after the privacy check passes.
+* Added `adapterProfileFileName(profile, capturedAt)`, `isAdapterProfileFileName`,
+  `profileFileNamePlatform`, and `profileSlug`. The name is
+  `<name>_<model>_<platform>_<timestamp>.json`: the model part (from `STDI`)
+  is left out when the adapter reports none, and the timestamp is UTC
+  `YYYYMMDDTHHMMZ`. Nothing is typed by the tester.
+* Example app: the Adapter profile screen has a Save to file button. It runs
+  the privacy check, then opens the system save dialog with the suggested name.
+  Adds the `file_picker` dependency.
 * Added `dart run obd2_kit:check_profile <file>` for maintainers. It prints OK
   or the problems, and exits 0, 1, or 2.
 * Added `Obd2Client.captureProfile({deviceId})` (issue #11). It returns an

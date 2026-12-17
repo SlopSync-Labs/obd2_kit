@@ -26,24 +26,22 @@ void main() {
 
       test('passes the profile check (schema, types, privacy)', () {
         final check = AdapterProfile.parse(text);
-        expect(
-          check.errors,
-          isEmpty,
-          reason: check.errors.join('\n'),
-        );
+        expect(check.errors, isEmpty, reason: check.errors.join('\n'));
         expect(check.profile!.schemaVersion, adapterProfileSchemaVersion);
       });
 
-      test('file name is <slug>.<platform>.json', () {
+      test('file name follows <name>_<model>_<platform>_<timestamp>.json', () {
         final json = jsonDecode(text) as Map<String, Object?>;
         final platform = (json['ble'] as Map<String, Object?>?)?['platform'];
         expect(
-          RegExp(r'^[a-z0-9-]+\.[A-Za-z]+\.json$').hasMatch(name),
+          isAdapterProfileFileName(name),
           isTrue,
-          reason: 'name should be <slug>.<platform>.json',
+          reason:
+              'name should be <name>_<model>_<platform>_<timestamp>.json, '
+              'with the model left out when the adapter reports none',
         );
         if (platform != null) {
-          expect(name, endsWith('.$platform.json'));
+          expect(profileFileNamePlatform(name), platform);
         }
       });
     });

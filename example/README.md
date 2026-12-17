@@ -218,11 +218,17 @@ Check that headers-on settings survive a read:
 ## Adapter profile
 
 The menu's Adapter profile screen runs `captureProfile()` after Go. The result
-is shown as text. **Copy JSON** copies the profile as JSON, the form stored in
-`adapter_profiles/`. Before it copies, the screen runs the privacy check
-(`AdapterProfile.parse`). If the check finds a VIN, a Bluetooth address, or a
-device UUID, nothing is copied and the problems are listed with their field
-paths. Check the copied file with `dart run obd2_kit:check_profile <file>`.
+is shown as text, with the suggested file name underneath.
+
+- **Copy JSON** copies the profile as JSON, the form stored in
+  `adapter_profiles/`.
+- **Save to file** opens the system save dialog with that file name, and
+  writes the same JSON. Cancel saves nothing.
+
+Both run the privacy check (`AdapterProfile.parse`) on the JSON first. If it
+finds a VIN, a Bluetooth address, or a device UUID, nothing is copied or saved,
+and the problems are listed with their field paths. Check a saved file with
+`dart run obd2_kit:check_profile <file>`.
 
 ## Where the code is
 
