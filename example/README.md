@@ -215,6 +215,15 @@ Check that headers-on settings survive a read:
 1. Send `ATH1`, then tap **Read VIN**.
 2. Send `010C`. The reply still starts with the CAN ID or KWP header.
 
+## Adapter profile
+
+The menu's Adapter profile screen runs `captureProfile()` after Go. The result
+is shown as text. **Copy JSON** copies the profile as JSON, the form stored in
+`adapter_profiles/`. Before it copies, the screen runs the privacy check
+(`AdapterProfile.parse`). If the check finds a VIN, a Bluetooth address, or a
+device UUID, nothing is copied and the problems are listed with their field
+paths. Check the copied file with `dart run obd2_kit:check_profile <file>`.
+
 ## Where the code is
 
 - `lib/main.dart`: the home screen, functions, raw box and debug log.

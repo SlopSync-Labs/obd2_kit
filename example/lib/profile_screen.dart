@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:obd2_kit/obd2_kit.dart';
+
+import 'profile_share.dart';
 
 /// Captures and shows the adapter profile of the connected adapter.
 ///
-/// Go runs [Obd2Client.captureProfile] and shows the result. Submit is not
+/// Go runs [Obd2Client.captureProfile] and shows the result as text. Copy JSON
+/// copies the profile as JSON, after the privacy check passes. Submit is not
 /// wired up yet: it is greyed out until profile submission is built.
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({
@@ -24,7 +28,23 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   AdapterProfile? _profile;
   String? _error;
+  List<ProfileProblem>? _copyProblems;
   bool _running = false;
+
+  /// Copies the profile as JSON. Refuses to copy when the check finds errors,
+  /// and shows them instead.
+  Future<void> _copyJson(AdapterProfile profile) async {
+    final check = checkForSharing(profile);
+    if (!check.ok) {
+      setState(() => _copyProblems = check.errors);
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: profileJsonText(profile)));
+    if (!mounted) return;
+    setState(() => _copyProblems = null);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Copied profile JSON')));
+  }
 
   Future<void> _go() async {
     setState(() {
@@ -83,12 +103,35 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ],
           if (profile != null) ...[
             const Divider(height: 32),
-            Text('Result', style: theme.textTheme.titleMedium),
+            Row(
+              children: [
+                Expanded(
+                  child: Text('Result', style: theme.textTheme.titleMedium),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _copyJson(profile),
+                  icon: const Icon(Icons.copy, size: 16),
+                  label: const Text('Copy JSON'),
+                ),
+              ],
+            ),
             const SizedBox(height: 8),
             SelectableText(
               profile.toText(),
               style: const TextStyle(fontFamily: 'monospace'),
             ),
+            if (_copyProblems != null) ...[
+              const SizedBox(height: 16),
+              Text(
+                'Not copied: the profile holds data that must not be shared.',
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+              for (final p in _copyProblems!)
+                Text(
+                  '${p.path}: ${p.message}',
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+            ],
           ],
         ],
       ),
