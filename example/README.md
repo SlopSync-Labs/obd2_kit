@@ -33,6 +33,124 @@ Quotes and escapes make hidden characters visible. To follow it:
 adb logcat | grep "OBD "
 ```
 
+## Driving the app from a terminal (debug builds)
+
+A debug build of the example app runs a small HTTP server on the phone. You can
+send commands from a computer and watch every exchange live, without typing in
+the app. The server only runs in debug builds, and only while the app is open.
+It listens on the phone's loopback address, so the only way in from your
+computer is USB through `adb`.
+
+### Setup
+
+1. Turn on USB debugging on the phone and connect it to the computer.
+2. Build and install the debug app from `example/`:
+
+   ```sh
+   flutter build apk --debug
+   adb install -r build/app/outputs/flutter-apk/app-debug.apk
+   ```
+
+3. Open the app on the phone, then forward the port:
+
+   ```sh
+   adb forward tcp:8765 tcp:8765
+   curl localhost:8765/state        # {"connection":"disconnected"}
+   ```
+
+If `curl` cannot connect, the app is not open or the forward was not set up.
+To stop forwarding: `adb forward --remove tcp:8765`.
+
+### Connect
+
+Plug the adapter into the car's OBD port. Turn the ignition on if you want the
+car to answer. Then:
+
+```sh
+curl -X POST localhost:8765/scan -d '{"seconds":5}'
+# {"devices":[{"id":"66:1E:87:C6:28:78","name":"VEEPEAK"}]}
+
+curl -X POST localhost:8765/connect -d '{"id":"66:1E:87:C6:28:78"}'
+curl -X POST localhost:8765/disconnect
+```
+
+`/connect` retries the link and the ELM327 set-up, up to 5 tries, the same as
+the app's Connect button. It returns once the tries finish. Use `/state` to
+check the result. `/scan` lists only devices that look like OBD adapters.
+
+### Send commands
+
+Raw ELM327 commands go through `/raw`. The reply comes back exactly as the
+adapter sent it, plus an escaped copy where `\r` and `\n` show:
+
+```sh
+curl -X POST localhost:8765/raw -d '{"cmd":"ATRV"}'
+# {"reply":"14.5V\r\r>","escaped":"\"14.5V\\r\\r>\"","timedOut":false}
+
+curl -X POST localhost:8765/raw -d '{"cmd":"0100","timeoutMs":15000}'
+```
+
+- `timeoutMs` is the per-command limit (default 3000). On a timeout the reply
+  is empty and `timedOut` is true.
+- Run a function card by its name, the same as tapping its button:
+
+  ```sh
+  curl -X POST localhost:8765/run -d '{"op":"Read VIN"}'
+  ```
+
+- Commands that change the car are refused unless the body sets
+  `"allowDangerous": true`. These are `ATZ` (resets the adapter) and Mode 04
+  (clears trouble codes):
+
+  ```sh
+  curl -X POST localhost:8765/raw -d '{"cmd":"04","allowDangerous":true}'
+  ```
+
+Errors come back as JSON with `{"error": "..."}`. A refused command gets HTTP
+403, a missing field gets 400, an unknown route gets 404, and a failure inside
+the app gets 500.
+
+### Watch the traffic
+
+Three ways to watch, from least to most immediate:
+
+- **Live stream.** Keep this running in a terminal. Each exchange prints as
+  one JSON line when it happens:
+
+  ```sh
+  curl -N localhost:8765/events
+  ```
+
+- **Debug log.** The app logs each exchange under the `flutter` tag:
+
+  ```sh
+  adb logcat -s flutter
+  ```
+
+- **Catch-up.** `/log` returns the last 500 exchanges with sequence numbers.
+  Pass the last `seq` you saw to get only newer ones:
+
+  ```sh
+  curl "localhost:8765/log?since=42"
+  ```
+
+The app also has a "Live traffic (debug)" card under the raw box. It shows the
+last 50 exchanges, with commands sent from the terminal and from the app's own
+buttons.
+
+### Troubleshooting
+
+- **Scan finds nothing.** Check that the adapter is plugged in and powered (the
+  car's ignition, or the adapter's own light). Some adapters advertise a name
+  the filter does not recognise, so the scan may skip them.
+- **Connect fails.** Watch `adb logcat -s flutter` while it retries. A link
+  failure means the phone could not reach the adapter. A set-up failure means
+  the adapter answered but would not start the ELM327 session.
+- **`0100` times out or says `SEARCHING...`.** The adapter is connected but
+  the car is not answering. Turn the ignition on and send it again.
+- **Port 8765 is busy or the forward fails.** Remove the old forward with
+  `adb forward --remove tcp:8765`, then forward again.
+
 ## Raw command box
 
 The box sits between the connection card and the function list. It sends one
