@@ -15,7 +15,7 @@ class _Scripted {
   Future<String> send(String cmd, {Duration? timeout}) async {
     final c = cmd.toUpperCase().replaceAll(' ', '');
     log.add(c);
-    if (c == '03') {
+    if (c == '03' || c == '07') {
       final i = dtcCalls < replies.length ? dtcCalls : replies.length - 1;
       dtcCalls++;
       return replies[i];
@@ -138,6 +138,49 @@ void main() {
         throwsA(isA<TimeoutException>()),
       );
       expect(calls, 1);
+    });
+  });
+
+  group('readPendingDtcs (Mode 07)', () {
+    test('sends 07 and reads 47 replies (KWP, no count byte)', () async {
+      final s = _Scripted(['48 6B 11 47 01 33 00 00 B2\r\r>']);
+      final client = await _client(s);
+      expect(await client.readPendingDtcs(retryDelay: Duration.zero),
+          [const Dtc('P0133')]);
+      expect(s.log, contains('07'));
+      expect(s.log, isNot(contains('03')));
+    });
+
+    test('a 43 reply is not read as a pending code', () async {
+      final s = _Scripted(['48 6B 11 43 01 33 00 00 A2\r\r>']);
+      final client = await _client(s);
+      expect(await client.readPendingDtcs(retryDelay: Duration.zero), isEmpty);
+    });
+
+    test('CAN: count byte skipped, modules merged', () async {
+      final s = _Scripted([
+        '7E8 04 47 01 01 33\r7E9 04 47 01 03 00\r\r>',
+      ]);
+      final client = await _client(s);
+      expect(await client.readPendingDtcs(), [
+        const Dtc('P0133'),
+        const Dtc('P0300'),
+      ]);
+    });
+
+    test('NO DATA gives an empty list', () async {
+      final s = _Scripted(['NO DATA\r\r>']);
+      final client = await _client(s);
+      expect(await client.readPendingDtcs(), isEmpty);
+    });
+
+    test('UNABLE TO CONNECT on every try throws', () async {
+      final s = _Scripted(['UNABLE TO CONNECT\r\r>']);
+      final client = await _client(s);
+      await expectLater(
+        client.readPendingDtcs(attempts: 2, retryDelay: Duration.zero),
+        throwsA(isA<StateError>()),
+      );
     });
   });
 }

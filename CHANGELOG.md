@@ -10,6 +10,9 @@
   adapter rejects the command, so "could not read" is not "no codes". A CAN
   reply is read with a count byte, which is not yet checked on a CAN vehicle.
   The example app has a "Read stored DTCs" card.
+* Added `Obd2Client.readPendingDtcs()` (Mode 07, issue #2): pending codes from
+  the last drive cycle. Same result and errors as `readStoredDtcs`. The two
+  share one request path. The example app has a "Read pending DTCs" card.
 * Added `AdapterProfile.parse(json)` (issue #14). It returns a `ProfileCheck`
   with the profile or a list of `ProfileProblem`s, each with a field path. It
   never throws. It checks the size (64 KB), the JSON syntax, the schema

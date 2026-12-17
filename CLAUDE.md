@@ -14,7 +14,7 @@ License: MIT. Public repo: https://github.com/SlopSync-Labs/obd2_kit
 - `lib/src/obd_isotp.dart` — ISO-TP (ISO 15765-2) reassembly for headers-on (`ATH1`) replies
 - `lib/src/obd_mode.dart` — OBD-II mode reply parsing (issue #2): `parseModeReplies` splits a reply into one `ModeReply` per module (CAN via ISO-TP, KWP, headers off). Pure Dart.
 - `lib/src/obd_dtc.dart` — `Dtc` model and `decodeDtcPairs` (issue #2, Modes 03/07/0A pairs). Exported from `lib/obd2_kit.dart`.
-- `test/obd_read_stored_dtcs_test.dart` — `readStoredDtcs` (Mode 03) against a scripted adapter, no hardware.
+- `test/obd_read_stored_dtcs_test.dart` — `readStoredDtcs` (Mode 03) and `readPendingDtcs` (Mode 07) against a scripted adapter, no hardware.
 - `lib/src/obd_retry.dart` — retry defaults (`attempts`, `retryDelay`), `retryPause`, `OnAttempt`
 - `test/obd_client_test.dart` — unit tests (no hardware needed)
 - `test/obd_readvin_modes_test.dart` — readVin and sendRaw against a fake ELM327 (`attachTestSession`), no hardware
@@ -96,3 +96,4 @@ License: MIT. Public repo: https://github.com/SlopSync-Labs/obd2_kit
 - 2026-12-16 (release merge): PR #9 (issue #8 retries) merged into `release/0.2.0` as `15502ba`. PR #10 (debug control server and retries in the example Connect) merged as `d146de3`. Issue #8 closed by hand, since the PRs target `release/0.2.0` and GitHub only auto-closes on `main`. Dev tag `v0.2.0-dev` moved to the new release head and pushed. Merging `release/0.2.0` into `main` and tagging `v0.2.0` still need Jason's OK.
 - 2026-12-17 (issue #2, modes foundation): branch `feature/modes-foundation` off `release/0.2.0`. Adds `lib/src/obd_mode.dart` (reply parser for CAN, KWP and headers-off), `lib/src/obd_dtc.dart` (`Dtc`, `decodeDtcPairs`). Library tests 180 pass, analyze shows only the 4 known notes. The client request helper is deferred to the Mode 03 branch, its first caller. Not on hardware.
 - 2026-12-17 (issue #2, Mode 03): branch `feature/mode-03-stored-dtcs` off `release/0.2.0`. Adds `Obd2Client.readStoredDtcs()` with `_requestMode` (headers on, `UNABLE TO CONNECT` retried, modes restored, `?` and retry exhaustion throw `StateError`). CAN reply skips a count byte, unverified on a CAN car. Example card `Read stored DTCs`. 190 library and 11 example tests pass. Not on hardware.
+- 2026-12-17 (issue #2, Mode 07): branch `feature/mode-07-pending-dtcs` off `release/0.2.0`. Adds `readPendingDtcs()` (`07`, `47`). The DTC read body is now `_readDtcMode`, shared with `readStoredDtcs`. Example card `Read pending DTCs`. Not on hardware.
