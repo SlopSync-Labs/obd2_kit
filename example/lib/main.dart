@@ -655,9 +655,18 @@ class _TesterHomePageState extends State<TesterHomePage> {
           const SizedBox(height: 8),
           Row(
             children: [
-              Text('State: ${_connectionState.name}'),
-              if (_connectProgress != null) Text(_connectProgress!),
-              const Spacer(),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('State: ${_connectionState.name}'),
+                    if (_connectProgress != null)
+                      Text(_connectProgress!,
+                          style: Theme.of(context).textTheme.bodySmall),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
               if (connected)
                 OutlinedButton(
                   onPressed: _disconnect,

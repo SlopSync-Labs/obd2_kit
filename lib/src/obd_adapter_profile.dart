@@ -1,3 +1,5 @@
+import 'obd_profile_validator.dart';
+
 /// Version of the [AdapterProfile] JSON layout. Bump it when a field is
 /// renamed, removed, or changes meaning. Adding an optional field does not
 /// need a bump.
@@ -226,6 +228,12 @@ class AdapterProfile {
           : FirstRequest.fromJson((first as Map<Object?, Object?>).cast()),
     );
   }
+
+  /// Checks profile JSON before it is used or shared: size, syntax, schema
+  /// version, field types, UUID shapes, and privacy (no VIN, no Bluetooth
+  /// address, no device UUID). Never throws. Returns the profile when there
+  /// are no errors, otherwise the problems, each with a field path.
+  static ProfileCheck parse(String json) => checkAdapterProfileJson(json);
 
   /// Short plain-text form for pasting into an issue.
   String toText() {

@@ -3,6 +3,9 @@ description: A minimal, dependency-light OBD-II BLE library for ELM327-compatibl
 version: 0.2.0-dev
 publish_to: "none"
 
+executables:
+  check_profile:
+
 environment:
   sdk: ^3.12.2
   flutter: ">=1.17.0"
