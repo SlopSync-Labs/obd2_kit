@@ -1,8 +1,9 @@
 # OBD2 Kit example app
 
 A small Android tester app. It lists the library's functions (Read VIN,
-Read Mileage, the supported Mode 01 PIDs, and live watch) with a Run button
-for each, and it has a raw command box for sending ELM327 commands directly.
+Read Mileage, the supported Mode 01 PIDs, the stored, pending and permanent
+trouble codes, the freeze frame, the O2 monitor and test results, and live
+watch) with a Run button for each, and it has a raw command box for sending ELM327 commands directly.
 Use it to check a library change against a real adapter before using that
 change in another app.
 
@@ -98,9 +99,23 @@ curl -X POST localhost:8765/raw -d '{"cmd":"0100","timeoutMs":15000}'
   curl -X POST localhost:8765/run -d '{"op":"Read VIN"}'
   ```
 
+  `Clear stored DTCs` is debug-only (no card). It runs only with
+  `"allowDangerous": true`:
+
+  ```sh
+  curl -X POST localhost:8765/run -d '{"op":"Clear stored DTCs","allowDangerous":true}'
+  ```
+
+- Mode 08 (component control) has its own route. It changes the car, so it
+  is refused unless the body sets `"allowDangerous": true`:
+
+  ```sh
+  curl -X POST localhost:8765/control -d '{"tid":1,"data":[],"allowDangerous":true}'
+  ```
+
 - Commands that change the car are refused unless the body sets
-  `"allowDangerous": true`. These are `ATZ` (resets the adapter) and Mode 04
-  (clears trouble codes):
+  `"allowDangerous": true`. These are `ATZ` (resets the adapter), Mode 04
+  (clears trouble codes), and Mode 08 (changes components):
 
   ```sh
   curl -X POST localhost:8765/raw -d '{"cmd":"04","allowDangerous":true}'
