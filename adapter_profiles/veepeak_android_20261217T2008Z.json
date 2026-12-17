@@ -1,0 +1,237 @@
+{
+  "schemaVersion": 1,
+  "libraryVersion": "0.2.0-dev",
+  "ble": {
+    "platform": "android",
+    "advertisedName": "VEEPEAK",
+    "advertisedServices": [
+      "fff0"
+    ],
+    "services": [
+      {
+        "uuid": "1801",
+        "characteristics": [
+          {
+            "uuid": "2a05",
+            "properties": [
+              "indicate"
+            ]
+          }
+        ]
+      },
+      {
+        "uuid": "1800",
+        "characteristics": [
+          {
+            "uuid": "2a00",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "2a01",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "2a04",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "2aa6",
+            "properties": [
+              "read"
+            ]
+          }
+        ]
+      },
+      {
+        "uuid": "fff0",
+        "characteristics": [
+          {
+            "uuid": "fff2",
+            "properties": [
+              "write",
+              "writeWithoutResponse"
+            ]
+          },
+          {
+            "uuid": "fff1",
+            "properties": [
+              "notify"
+            ]
+          },
+          {
+            "uuid": "2902",
+            "properties": [
+              "notify"
+            ]
+          }
+        ]
+      },
+      {
+        "uuid": "180a",
+        "characteristics": [
+          {
+            "uuid": "2a29",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "2a24",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "2a25",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "2a27",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "2a26",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "2a28",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "2a23",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "2a2a",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "2a50",
+            "properties": [
+              "read"
+            ]
+          }
+        ]
+      },
+      {
+        "uuid": "0000d0ff-3c17-d293-8e48-14fe2e4da212",
+        "characteristics": [
+          {
+            "uuid": "ffd1",
+            "properties": [
+              "writeWithoutResponse"
+            ]
+          },
+          {
+            "uuid": "ffd2",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "ffd3",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "ffd4",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "fff1",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "ffe0",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "ffe1",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "fff3",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "fff4",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "fff5",
+            "properties": [
+              "read"
+            ]
+          }
+        ]
+      },
+      {
+        "uuid": "00006287-3c17-d293-8e48-14fe2e4da212",
+        "characteristics": [
+          {
+            "uuid": "00006387-3c17-d293-8e48-14fe2e4da212",
+            "properties": [
+              "writeWithoutResponse"
+            ]
+          },
+          {
+            "uuid": "00006487-3c17-d293-8e48-14fe2e4da212",
+            "properties": [
+              "write",
+              "notify"
+            ]
+          }
+        ]
+      }
+    ],
+    "writeCharacteristic": "fff2",
+    "notifyCharacteristic": "fff1",
+    "writeMode": "withResponse",
+    "mtu": 247
+  },
+  "identity": {
+    "ati": "ELM327 v2.2",
+    "atAt1": "OBDII to RS232 Interpreter",
+    "atrv": "14.6V",
+    "stdi": null,
+    "sti": null
+  },
+  "setUp": {
+    "ATWS": "ELM327 v2.2",
+    "ATE0": "ATE0 OK",
+    "ATL0": "OK",
+    "ATSP0": "OK"
+  },
+  "firstRequest": null
+}
