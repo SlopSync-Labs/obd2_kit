@@ -1,5 +1,9 @@
 ## 0.2.0-dev (not released)
 
+* Added the shared groundwork for the OBD-II modes (issue #2): a `Dtc` model
+  (`P`/`C`/`B`/`U` codes in SAE J2012 form) and `decodeDtcPairs`, which skips
+  `00 00` padding. Reply parsing handles CAN (ISO-TP), KWP and headers-off
+  replies. No mode method is public yet.
 * Added `AdapterProfile.parse(json)` (issue #14). It returns a `ProfileCheck`
   with the profile or a list of `ProfileProblem`s, each with a field path. It
   never throws. It checks the size (64 KB), the JSON syntax, the schema

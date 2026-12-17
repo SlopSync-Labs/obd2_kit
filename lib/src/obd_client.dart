@@ -7,6 +7,7 @@ import 'obd_adapter_filter.dart';
 import 'obd_adapter_profile.dart';
 import 'obd_device.dart';
 import 'obd_isotp.dart';
+import 'obd_mode.dart';
 import 'obd_pid.dart';
 import 'obd_retry.dart';
 import 'obd_vehicle_check.dart';
@@ -660,16 +661,7 @@ class Obd2Client {
   /// True if any line looks like an ELM327 frame with headers on: a 3-digit
   /// CAN ID followed by a valid ISO-TP PCI byte (high nibble 0-3). The PCI
   /// check keeps a headers-off reply such as `014 49 02 01 ...` out of this path.
-  bool _hasCanHeaders(String raw) {
-    final canId = RegExp(r'^[0-9A-Fa-f]{3}$');
-    final pci = RegExp(r'^[0-3][0-9A-Fa-f]$');
-    return raw.split(RegExp(r'[\r\n]')).any((line) {
-      final tokens = line.trim().split(RegExp(r'\s+'));
-      return tokens.length >= 3 &&
-          canId.hasMatch(tokens[0]) &&
-          pci.hasMatch(tokens[1]);
-    });
-  }
+  bool _hasCanHeaders(String raw) => hasCanHeaders(raw);
 
   /// Extracts a VIN from a Mode 09 PID 02 payload (`49 02 <item>` then the
   /// ASCII characters, possibly padded with 00). Returns null if the payload
