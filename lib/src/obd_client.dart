@@ -471,6 +471,31 @@ class Obd2Client {
     );
   }
 
+  /// Reads the permanent diagnostic trouble codes, Mode 0A. These codes are
+  /// not erased by a clear (Mode 04), and the ECU removes them only after the
+  /// fault has passed its self-test. Same result and errors as
+  /// [readStoredDtcs].
+  ///
+  /// Mode 0A is in the CAN era of OBD-II (2010 and later in the US). Older
+  /// vehicles and KWP cars do not answer it, so the result is an empty list.
+  Future<List<Dtc>> readPermanentDtcs({
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+    int attempts = defaultAttempts,
+    Duration retryDelay = defaultRetryDelay,
+    OnAttempt? onAttempt,
+  }) {
+    return _readDtcMode(
+      '0A',
+      responseMode: 0x4A,
+      deviceId: deviceId,
+      timeout: timeout,
+      attempts: attempts,
+      retryDelay: retryDelay,
+      onAttempt: onAttempt,
+    );
+  }
+
   /// Shared body of the DTC reads (Modes 03, 07, 0A). Runs one request with
   /// headers on and decodes the codes.
   ///

@@ -13,6 +13,9 @@
 * Added `Obd2Client.readPendingDtcs()` (Mode 07, issue #2): pending codes from
   the last drive cycle. Same result and errors as `readStoredDtcs`. The two
   share one request path. The example app has a "Read pending DTCs" card.
+* Added `Obd2Client.readPermanentDtcs()` (Mode 0A, issue #2): permanent codes,
+  which a clear does not erase. Only CAN-era vehicles answer, so older cars
+  give an empty list. The example app has a "Read permanent DTCs" card.
 * Added `AdapterProfile.parse(json)` (issue #14). It returns a `ProfileCheck`
   with the profile or a list of `ProfileProblem`s, each with a field path. It
   never throws. It checks the size (64 KB), the JSON syntax, the schema

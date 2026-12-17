@@ -216,6 +216,10 @@ class _TesterHomePageState extends State<TesterHomePage> {
       final codes = await client.readPendingDtcs();
       return codes.isEmpty ? 'No pending codes' : codes.join(', ');
     }),
+    _Operation('Mode 0A', 'Read permanent DTCs', (client) async {
+      final codes = await client.readPermanentDtcs();
+      return codes.isEmpty ? 'No permanent codes' : codes.join(', ');
+    }),
   ];
 
   final List<_Operation> _pidOperations = [];
