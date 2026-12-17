@@ -172,6 +172,12 @@ The profile holds the BLE layout, the identity replies, the set-up replies
 `0100`. A command that is rejected or times out gives a null field, and the
 rest of the profile is kept. It holds no device ID, no VIN, and no PID values.
 
+Before a profile is shared, check it with `AdapterProfile.parse(json)`. It
+returns a `ProfileCheck`: the profile when it is valid, otherwise a list of
+`errors` with field paths. Unknown fields come back as `notes`, not errors.
+Maintainers can run the same check from the command line:
+`dart run obd2_kit:check_profile <file>`.
+
 ## Example app
 
 `example/` is a small Android tester app — a list of every supported

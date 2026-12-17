@@ -48,4 +48,14 @@ Open a PR, or paste the JSON into an issue and we will add it.
 - No VIN and no PID values. A `0100` that returned data is recorded as
   `data`, with no bytes.
 
-Check the file before you submit it. The test reads every file in this folder.
+Check the file before you submit it:
+
+```sh
+dart run obd2_kit:check_profile adapter_profiles/<file>.json
+```
+
+It prints `OK`, or each problem with its field path (for example
+`ble.services[2].characteristics[0].uuid`). It exits 0 when the profile is
+OK and 1 when it has problems. The check flags a VIN, a Bluetooth address, or a
+device UUID anywhere in the file, and rejects a size over 64 KB. The test
+reads every file in this folder with the same check.

@@ -9,6 +9,8 @@ export 'src/obd_adapter_profile.dart'
         GattCharacteristicInfo,
         adapterProfileSchemaVersion,
         obd2KitVersion;
+export 'src/obd_profile_validator.dart'
+    show ProfileCheck, ProfileProblem, maxProfileBytes;
 export 'src/obd_pid.dart';
 export 'src/obd_adapter_filter.dart';
 export 'src/obd_vehicle_check.dart';

@@ -14,16 +14,6 @@ void main() {
       .where((f) => f.path.endsWith('.json'))
       .toList();
 
-  // Bluetooth address, e.g. 66:1E:87:C6:28:78 (Android device ID).
-  final macAddress = RegExp(r'([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}');
-  // A UUID other than the standard Bluetooth base UUID that service and
-  // characteristic UUIDs use. An iOS device ID is a UUID of this form.
-  final uuid = RegExp(
-    r'[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}',
-  );
-  // A 17-character VIN (VINs never use I, O or Q).
-  final vin = RegExp(r'[A-HJ-NPR-Z0-9]{17}');
-
   test('the profile folder exists', () {
     expect(dir.existsSync(), isTrue);
   });
@@ -34,22 +24,14 @@ void main() {
     group(name, () {
       final text = file.readAsStringSync();
 
-      test('is a valid profile for the current schema', () {
-        final json = jsonDecode(text) as Map<String, Object?>;
-        final profile = AdapterProfile.fromJson(json);
-        expect(profile.schemaVersion, adapterProfileSchemaVersion);
-      });
-
-      test('has no device ID or VIN', () {
-        expect(macAddress.hasMatch(text), isFalse, reason: 'MAC address');
-        for (final match in uuid.allMatches(text)) {
-          expect(
-            match.group(0)!.endsWith('-00805f9b34fb'),
-            isTrue,
-            reason: 'UUID that is not a standard Bluetooth UUID',
-          );
-        }
-        expect(vin.hasMatch(text), isFalse, reason: 'VIN-like string');
+      test('passes the profile check (schema, types, privacy)', () {
+        final check = AdapterProfile.parse(text);
+        expect(
+          check.errors,
+          isEmpty,
+          reason: check.errors.join('\n'),
+        );
+        expect(check.profile!.schemaVersion, adapterProfileSchemaVersion);
       });
 
       test('file name is <slug>.<platform>.json', () {
