@@ -10,6 +10,7 @@ import 'obd_dtc.dart';
 import 'obd_freeze_frame.dart';
 import 'obd_isotp.dart';
 import 'obd_mode.dart';
+import 'obd_o2_monitor.dart';
 import 'obd_pid.dart';
 import 'obd_retry.dart';
 import 'obd_vehicle_check.dart';
@@ -469,6 +470,51 @@ class Obd2Client {
       attempts: attempts,
       retryDelay: retryDelay,
       onAttempt: onAttempt,
+    );
+  }
+
+  /// Reads the oxygen sensor monitoring test results for [tid], Mode 05.
+  /// This is the pre-CAN form of the test results. CAN vehicles report the
+  /// same data in Mode 06 ([readTestResults]), so they usually return an
+  /// empty list here.
+  ///
+  /// One [O2MonitorResult] per module that answers. Its [O2MonitorResult.bytes]
+  /// are the reply data after the `45 <tid>` header. They are not decoded:
+  /// the sensor and value layout and the scaling depend on the test ID, and
+  /// are left to the caller. Only the raw values are returned. Returns an
+  /// empty list when there is no data (`NO DATA`).
+  ///
+  /// Throws [RangeError] for a TID outside 0-255. Retries and errors work as
+  /// in [readStoredDtcs]. Applies to legacy (non-CAN) protocols.
+  Future<List<O2MonitorResult>> readO2MonitorResults({
+    required int tid,
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 15),
+    int attempts = defaultAttempts,
+    Duration retryDelay = defaultRetryDelay,
+    OnAttempt? onAttempt,
+  }) async {
+    RangeError.checkValueInInterval(tid, 0, 0xFF, 'tid');
+    assert(attempts >= 1);
+    final cmd = '05${tid.toRadixString(16).padLeft(2, '0').toUpperCase()}';
+    return _withElmSession(
+      deviceId: deviceId,
+      timeout: timeout,
+      action: (send) async {
+        final replies = await _requestMode(
+          send,
+          cmd,
+          responseMode: 0x45,
+          attempts: attempts,
+          retryDelay: retryDelay,
+          onAttempt: onAttempt,
+        );
+        return [
+          for (final reply in replies)
+            if (reply.bytes.length >= 2 && reply.bytes[1] == tid)
+              O2MonitorResult(canId: reply.canId, tid: tid, bytes: reply.bytes.sublist(2)),
+        ];
+      },
     );
   }
 

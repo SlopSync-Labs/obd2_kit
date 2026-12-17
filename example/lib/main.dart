@@ -226,6 +226,11 @@ class _TesterHomePageState extends State<TesterHomePage> {
       final rpmText = rpm?.reading?.toString() ?? 'no RPM in freeze frame';
       return 'Stored with: ${dtc ?? 'no code'}\n$rpmText';
     }),
+    _Operation('Mode 05', 'Read O2 monitor (TID 01)', (client) async {
+      final results = await client.readO2MonitorResults(tid: 0x01);
+      if (results.isEmpty) return 'No data (CAN vehicles report this in Mode 06)';
+      return results.map((r) => r.toString()).join('\n');
+    }),
   ];
 
   /// Changes the vehicle, so no card shows it. Only the debug control server

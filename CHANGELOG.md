@@ -28,6 +28,11 @@
   `RangeError` for a PID or frame outside 0-255. `readFreezeFrameDtc()` returns
   the code that set the frame (PID 02), or null. When several modules answer,
   the first match is used. Checked against CAN replies in tests only.
+* Added `Obd2Client.readO2MonitorResults({tid})` (Mode 05, issue #2). It
+  returns one `O2MonitorResult` per module with the raw reply bytes after the
+  `45 <tid>` header. Values are not decoded: the layout and scaling depend on
+  the test ID. CAN vehicles report this in Mode 06, so they usually return an
+  empty list. Legacy protocols only, tested on fake replies.
 * Added `AdapterProfile.parse(json)` (issue #14). It returns a `ProfileCheck`
   with the profile or a list of `ProfileProblem`s, each with a field path. It
   never throws. It checks the size (64 KB), the JSON syntax, the schema
