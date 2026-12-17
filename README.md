@@ -37,7 +37,26 @@ license declaration at that point — a deliberate tradeoff for now.
   ECU actually supports, and `readAllSupportedData()` to read every
   registered PID the vehicle supports in one connection session.
 
-DTC read/clear (Mode 03/04) is out of scope for now.
+- Diagnostic trouble codes: `readStoredDtcs()` (Mode 03), `readPendingDtcs()`
+  (Mode 07), `readPermanentDtcs()` (Mode 0A), each returning `Dtc` codes
+  (`P`/`C`/`B`/`U`). `clearDtcs(confirm: true)` (Mode 04) clears codes, freeze
+  frame data and readiness monitors. **It changes the vehicle**, and it throws
+  unless `confirm` is `true`.
+- Freeze frame: `readFreezeFrame(pid:, frame:)` (Mode 02) and
+  `readFreezeFrameDtc()` for the code that set the frame (PID 02).
+- On-board test results: `readTestResults(mid:)` (Mode 06, CAN) with raw
+  values and limits, and `readO2MonitorResults(tid:)` (Mode 05, legacy) with
+  raw bytes that the caller decodes.
+- Component control: `controlComponent(tid:, data:, allowDangerous: true)`
+  (Mode 08). **It changes the vehicle** (a component may move or switch while
+  the request is active). It is never on a read path, and it throws unless
+  `allowDangerous` is `true`.
+
+Each method documents the protocols it was checked against. Most are
+checked only with replies from a fake adapter, not on a vehicle. Mode 05
+and Mode 06 values are not scaled into units. A vehicle with no data returns
+an empty list or null. A failed request throws `StateError`, so "could not
+read" is never reported as "no codes".
 
 Notes:
 - Odometer (PID A6) is a newer addition to the OBD-II standard (SAE
@@ -72,6 +91,21 @@ for (final r in readings) {
 
 await client.disconnect();
 client.dispose();
+```
+
+## Diagnostic codes
+
+```dart
+// Stored codes from every module that answers. An empty list means no codes.
+final stored = await client.readStoredDtcs();
+print(stored); // e.g. [P0133, P0300]
+
+// The freeze frame: RPM as it was when the stored fault was set (null if none).
+final frame = await client.readFreezeFrame(pid: 0x0C);
+print(frame?.reading); // e.g. "Engine RPM: 1726 rpm (PID 0x0C)"
+
+// Clearing changes the vehicle. confirm must be true, or it throws.
+final acked = await client.clearDtcs(confirm: true);
 ```
 
 ## Raw commands and session control
