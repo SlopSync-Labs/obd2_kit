@@ -33,6 +33,10 @@
   `45 <tid>` header. Values are not decoded: the layout and scaling depend on
   the test ID. CAN vehicles report this in Mode 06, so they usually return an
   empty list. Legacy protocols only, tested on fake replies.
+* Added `Obd2Client.readTestResults({mid})` (Mode 06, issue #2). It returns
+  `TestResult`s (CAN): TID, component ID, and the raw value with its min and
+  max. `passed` compares the raw values, so no unit scaling is needed. Values
+  are not scaled into units. Throws `RangeError` for a MID outside 0-255.
 * Added `AdapterProfile.parse(json)` (issue #14). It returns a `ProfileCheck`
   with the profile or a list of `ProfileProblem`s, each with a field path. It
   never throws. It checks the size (64 KB), the JSON syntax, the schema

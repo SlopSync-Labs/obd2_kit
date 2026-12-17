@@ -231,6 +231,11 @@ class _TesterHomePageState extends State<TesterHomePage> {
       if (results.isEmpty) return 'No data (CAN vehicles report this in Mode 06)';
       return results.map((r) => r.toString()).join('\n');
     }),
+    _Operation('Mode 06', 'Read test results (MID 01)', (client) async {
+      final results = await client.readTestResults(mid: 0x01);
+      if (results.isEmpty) return 'No test results for MID 01';
+      return results.map((r) => r.toString()).join('\n');
+    }),
   ];
 
   /// Changes the vehicle, so no card shows it. Only the debug control server
